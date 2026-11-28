@@ -1211,11 +1211,15 @@ export const NominaView: React.FC<NominaViewProps> = ({
                   )}
                   {payroll.vacationDays > 0 && bolsaLiquidadaVacMes <= 0.004 && (
                     <div className="flex items-center justify-between text-sky-900 bg-sky-50 px-2 py-1 rounded-lg border border-sky-200/80">
-                      <span>Umbral cuota fija mes ({formatHoursES(umbralCompl)} h):</span>
+                      <span>
+                        {horasAbsorbidasPorCuotaBolsa > 0
+                          ? `Umbral cuota fija mes (${formatHoursES(umbralCompl)} h):`
+                          : `Bolsa mes (vs cuota ${formatHoursES(cuotaFija)} h):`}
+                      </span>
                       <span className="font-mono font-bold">
                         {horasAbsorbidasPorCuotaBolsa > 0
                           ? `−${formatHoursES(horasAbsorbidasPorCuotaBolsa)} h a bolsa`
-                          : 'Consumo proporcional'}
+                          : formatSignedH(movimientoBolsaMes)}
                       </span>
                     </div>
                   )}

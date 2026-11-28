@@ -1277,8 +1277,8 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
                   className="px-3 py-3 text-right whitespace-nowrap bg-emerald-50 text-emerald-950"
                   title={
                     p.repartoBolsa === 'equilibrado'
-                      ? 'Horas Realizadas (+IT, excluidas complementarias cobradas) menos Horas Equilibradas'
-                      : 'Horas Realizadas (+IT, excluidas complementarias cobradas) menos Cuota Fija Mensual'
+                      ? 'Saldo acumulado de la bolsa real (+IT, excluidas complementarias cobradas) frente a Horas Equilibradas'
+                      : 'Saldo acumulado positivo o negativo de la bolsa real (+IT, excluidas complementarias cobradas) frente a Cuota Fija Mensual'
                   }
                 >
                   Comp. (R − T)
@@ -1340,16 +1340,16 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
 
                 const difClass = !m.tieneRegistroReal
                   ? 'text-slate-400 font-medium'
-                  : m.diferenciaRealMes > 0.004
+                  : m.bolsaCompensacionAcumulada > 0.004
                   ? 'text-emerald-700 font-bold'
-                  : m.diferenciaRealMes < -0.004
+                  : m.bolsaCompensacionAcumulada < -0.004
                   ? 'text-rose-700 font-bold'
                   : 'text-slate-700 font-bold';
 
-                const compAcumClass =
-                  m.bolsaCompensacionAcumulada > 0.004
+                const compMesClass =
+                  m.diferenciaRealMes > 0.004
                     ? 'text-emerald-800'
-                    : m.bolsaCompensacionAcumulada < -0.004
+                    : m.diferenciaRealMes < -0.004
                     ? 'text-rose-700'
                     : 'text-slate-500';
 
@@ -1685,16 +1685,33 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
                         )}
                       </div>
                       {m.tieneRegistroReal ? (
-                        <div className="text-[10px] text-emerald-700 font-semibold mt-0.5">
-                          {m.isHorasManual
-                            ? 'Manual'
-                            : `${m.turnosDiarioCount} turnos · ${
-                                profile.extrasCutoffMode === 'mes_natural'
-                                  ? 'Mes nat.'
-                                  : profile.extrasCutoffMode === 'personalizado'
-                                    ? `Ciclo d.${profile.customCutoffStartDay || 25}`
-                                    : 'Ciclo 25–24'
-                              }`}
+                        <div className="mt-0.5 space-y-0.5">
+                          <div className="text-[10px] text-emerald-700 font-semibold">
+                            {m.isHorasManual
+                              ? 'Manual'
+                              : `${m.turnosDiarioCount} turnos · ${
+                                  profile.extrasCutoffMode === 'mes_natural'
+                                    ? 'Mes nat.'
+                                    : profile.extrasCutoffMode === 'personalizado'
+                                      ? `Ciclo d.${profile.customCutoffStartDay || 25}`
+                                      : 'Ciclo 25–24'
+                                }`}
+                          </div>
+                          {!m.isHorasManual &&
+                            Math.abs(m.horasTotalesTrabajadas - m.horasRealizadas) > 0.01 && (
+                              <div
+                                className="text-[10px] text-slate-600 font-mono font-semibold"
+                                title="Horas ordinarias que computan para bolsa y teóricas (sin festivas, F/T ni >9h)"
+                              >
+                                Ord: {formatHoras(m.horasRealizadas)}
+                                {(m.horasFestivasDiarioMes || 0) > 0.01 &&
+                                  ` · Fest: ${formatHoras(m.horasFestivasDiarioMes || 0)}`}
+                                {(m.horasFTDiarioMes || 0) > 0.01 &&
+                                  ` · F/T: ${formatHoras(m.horasFTDiarioMes || 0)}`}
+                                {(m.horasExceso9hDiarioMes || 0) > 0.01 &&
+                                  ` · >9h: ${formatHoras(m.horasExceso9hDiarioMes || 0)}`}
+                              </div>
+                            )}
                         </div>
                       ) : (
                         <div
@@ -1708,20 +1725,20 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
                     <td className="px-3 py-2.5 text-right bg-emerald-50/35 whitespace-nowrap">
                       <div className={difClass}>
                         {m.tieneRegistroReal
-                          ? formatHoras(m.diferenciaRealMes, true)
+                          ? formatHoras(m.bolsaCompensacionAcumulada, true)
                           : '—'}
                       </div>
                       {m.tieneRegistroReal && (
                         <>
+                          <div className={`text-[10px] font-bold ${compMesClass}`}>
+                            {m.bajaLab > 0 ? 'Incl. +IT · ' : ''}Mes:{' '}
+                            {formatHoras(m.diferenciaRealMes, true)}
+                          </div>
                           {m.horasComplementariasMes > 0.004 && (
                             <div className="text-[10px] font-bold text-indigo-700">
                               −{formatHoras(m.horasComplementariasMes)} compl. (no a bolsa)
                             </div>
                           )}
-                          <div className={`text-[10px] font-bold ${compAcumClass}`}>
-                            {m.bajaLab > 0 ? 'Incl. +IT · ' : ''}Acum:{' '}
-                            {formatHoras(m.bolsaCompensacionAcumulada, true)}
-                          </div>
                         </>
                       )}
                     </td>

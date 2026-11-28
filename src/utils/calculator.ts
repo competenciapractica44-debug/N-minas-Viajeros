@@ -642,8 +642,9 @@ export interface MonthlyBolsaAndExcessResult {
 /**
  * Calcula de forma unificada el exceso mensual a H. Complementarias y el movimiento/cierre de Bolsa.
  * Regla de vacaciones:
- * - En meses intermedios con vacaciones (isFinalVacationMonth = false), la bolsa se consume o genera
- *   proporcionalmente según cuota fija vs teóricas, usando umbral = max(teóricas, cuotaNeta - max(0, prevBolsa)).
+ * - En meses intermedios con vacaciones (isFinalVacationMonth = false), las complementarias se calculan
+ *   directamente sobre las horas teóricas del mes (R - T, descontando déficit previo si existe), y la
+ *   bolsa consume o genera su parte proporcional (T + IT - Cuota), acumulándose mes a mes.
  * - Únicamente en el último mes que termina de consumir todas las vacaciones reglamentarias (isFinalVacationMonth = true),
  *   si queda saldo positivo en la bolsa tras cubrir cuota y horas activas (rawMonthlyDiff >= 0), se liquida
  *   íntegramente la bolsa restante a favor junto con el exceso trabajado, dejando la bolsa al cierre a 0,00 h.
@@ -668,12 +669,8 @@ export function computeMonthlyBolsaAndExcess(
   const rawMonthlyDiff = r2(ordinaryHours - theoreticalActiveTarget);
   const cuotaNetOfSick = Math.max(0, r2(cuotaForBolsa - sickCredit));
   const umbralComplementariasMes =
-    hasVac && input.useCuotaBolsa
-      ? r2(
-          isFinalVacationMonth
-            ? Math.max(theoreticalActiveTarget, cuotaNetOfSick)
-            : Math.max(theoreticalActiveTarget, cuotaNetOfSick - Math.max(0, prevBolsa))
-        )
+    hasVac && input.useCuotaBolsa && isFinalVacationMonth
+      ? r2(Math.max(theoreticalActiveTarget, cuotaNetOfSick))
       : theoreticalActiveTarget;
 
   const carriedDeficitOwed = Math.max(0, r2(-prevDeficit));
