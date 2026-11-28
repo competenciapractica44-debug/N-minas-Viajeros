@@ -2042,6 +2042,7 @@ export default function App() {
         convenio={convenio}
         profile={profile}
         payroll={monthlyPayroll}
+        validatedMonths={validatedMonths}
         onOpenConvenioModal={() => setIsConvenioModalOpen(true)}
         onOpenProfileModal={() => setIsProfileModalOpen(true)}
         onExportPDF={handleExportPDF}
@@ -2186,6 +2187,12 @@ export default function App() {
               setSelectedMonth(m);
               setCurrentTab('nomina');
             }}
+            onOpenConvenioModal={() => setIsConvenioModalOpen(true)}
+            onChangeYearAndOpenConvenio={(yr) => {
+              setSelectedYear(yr);
+              setSelectedMonth(1);
+              setIsConvenioModalOpen(true);
+            }}
           />
         )}
 
@@ -2272,6 +2279,7 @@ export default function App() {
             isValidatingMonth={isValidatingMonth}
             onValidateMonth={() => handleValidateMonth(selectedYear, selectedMonth)}
             onUnvalidateMonth={() => handleUnvalidateMonth(selectedYear, selectedMonth)}
+            onOpenConvenioModal={() => setIsConvenioModalOpen(true)}
           />
         )}
 
@@ -2321,6 +2329,7 @@ export default function App() {
           setConvenio(newConv);
         }}
         currentYear={selectedYear}
+        validatedMonths={validatedMonths}
       />
 
       <WorkerProfileModal

@@ -10,6 +10,11 @@ import {
   Sliders,
   Lock,
   Unlock,
+  ChevronLeft,
+  ChevronRight,
+  ShieldAlert,
+  ArrowRight,
+  X,
 } from 'lucide-react';
 import {
   AnnualEditableParams,
@@ -53,6 +58,8 @@ interface CalendarioAnualViewProps {
   isUpdatingDrive?: boolean;
   onActualizarDrive?: () => void;
   onSelectMonthForNomina?: (year: number, month: number) => void;
+  onOpenConvenioModal?: () => void;
+  onChangeYearAndOpenConvenio?: (year: number) => void;
 }
 
 export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
@@ -70,10 +77,27 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
   isUpdatingDrive,
   onActualizarDrive,
   onSelectMonthForNomina,
+  onOpenConvenioModal,
+  onChangeYearAndOpenConvenio,
 }) => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [cuotaDrafts, setCuotaDrafts] = useState<Record<number, string>>({});
   const [jornadaDrafts, setJornadaDrafts] = useState<Record<number, string>>({});
+  const [yearTransitionTarget, setYearTransitionTarget] = useState<number | null>(null);
+
+  const hasExplicitConvenioYear = Boolean(convenio?.ratesByYear?.[selectedYear]);
+
+  const validatedSummaryByYear = useMemo(() => {
+    if (!validatedMonths) return [];
+    const counts = new Map<number, number>();
+    Object.values(validatedMonths).forEach((rec) => {
+      if (!rec?.year) return;
+      counts.set(rec.year, (counts.get(rec.year) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([yr, count]) => ({ yr, count }));
+  }, [validatedMonths]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -317,13 +341,19 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
     <div className="max-w-7xl mx-auto px-3 sm:px-6 pt-5 pb-28 space-y-5">
       {/* Panel de Configuración del Convenio y Calendario Anual */}
       <div className="bg-white rounded-2xl shadow-xs border border-slate-200 p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b border-slate-200">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4 pb-5 border-b border-slate-200">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-white bg-blue-700 px-3 py-1 rounded-full shadow-2xs">
+                <span>Año {selectedYear}</span>
+              </span>
+
               <span className="inline-flex items-center space-x-2 text-[11px] font-extrabold uppercase tracking-wider text-blue-700 bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
-                <span>Convenio Transporte Viajeros</span>
+                <span>Calendario Anual</span>
                 <span className="text-slate-400">·</span>
-                <span className="text-slate-600">Parametrización {selectedYear}</span>
+                <span className="text-slate-700">
+                  {liquidation.validatedMonthsCount}/12 nóminas validadas
+                </span>
               </span>
 
               {hasAnyOverrides ? (
@@ -339,15 +369,94 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
               )}
             </div>
 
-            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
-              Configuración Anual y Bolsa de Horas
-            </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Compara las <strong>horas teóricas de cuadre anual (0,00 h)</strong> con las <strong>horas reales sumadas de Turnos Día (mes natural)</strong> para comprobar y compensar desvíos.
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight">
+                Calendario Anual {selectedYear} y Bolsa de Horas
+              </h1>
+
+              {/* Selector rápido para pasar de un año a otro */}
+              <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 shadow-2xs">
+                <button
+                  type="button"
+                  disabled={selectedYear <= 2026}
+                  onClick={() => onChangeYear(Math.max(2026, selectedYear - 1))}
+                  title={
+                    selectedYear <= 2026
+                      ? 'El histórico comienza en 2026'
+                      : `Volver al año ${selectedYear - 1} (mantiene todos los datos validados)`
+                  }
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-slate-700 hover:bg-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>{selectedYear - 1}</span>
+                </button>
+                <span className="px-2.5 py-1 text-xs font-black text-blue-800 bg-white rounded-lg border border-blue-200 mx-0.5">
+                  {selectedYear}
+                </span>
+                <button
+                  type="button"
+                  disabled={selectedYear >= 2040}
+                  onClick={() => setYearTransitionTarget(Math.min(2040, selectedYear + 1))}
+                  title={`Pasar al año ${selectedYear + 1} conservando las nóminas validadas y actualizando horas y sueldos`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/80 disabled:opacity-40 cursor-pointer transition-colors"
+                >
+                  <span>Pasar a {selectedYear + 1}</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Compara las <strong>horas teóricas de cuadre anual (0,00 h)</strong> con las{' '}
+              <strong>horas reales sumadas de Turnos Día</strong>. Las nóminas validadas de cada año quedan guardadas por separado al cambiar de ejercicio.
             </p>
+
+            {validatedSummaryByYear.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
+                <span className="font-bold text-slate-500 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-emerald-600" />
+                  Nóminas validadas guardadas:
+                </span>
+                {validatedSummaryByYear.map(({ yr, count }) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => onChangeYear(yr)}
+                    className={`px-2 py-0.5 rounded-lg font-bold border transition-colors cursor-pointer ${
+                      yr === selectedYear
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                    title={`Ver ejercicio ${yr} (${count} meses validados)`}
+                  >
+                    {yr}: {count}/12
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenConvenioModal && (
+              <button
+                type="button"
+                onClick={onOpenConvenioModal}
+                title={`Actualizar horas anuales y tablas salariales del Convenio para ${selectedYear}`}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  !hasExplicitConvenioYear
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300 ring-1 ring-amber-300/60'
+                    : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border-indigo-200'
+                }`}
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>
+                  {hasExplicitConvenioYear
+                    ? `Convenio ${selectedYear}`
+                    : `Configurar Convenio ${selectedYear}`}
+                </span>
+              </button>
+            )}
+
             {hasAnyOverrides && (
               <button
                 type="button"
@@ -1939,6 +2048,116 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Modal de transición a otro año sin perder nóminas validadas */}
+      {yearTransitionTarget !== null && (() => {
+        const targetAlreadyConfigured = Boolean(convenio?.ratesByYear?.[yearTransitionTarget]);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-xs">
+            <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Pasar al ejercicio {yearTransitionTarget}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Cambio de año conservando todo el histórico validado
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setYearTransitionTarget(null)}
+                  className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 text-xs text-slate-700">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1">
+                    Año de destino
+                  </label>
+                  <input
+                    type="number"
+                    min={2026}
+                    max={2040}
+                    value={yearTransitionTarget}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      if (!Number.isNaN(val) && val >= 2026 && val <= 2040) {
+                        setYearTransitionTarget(val);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-black font-mono text-slate-900"
+                  />
+                </div>
+
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                    <span>Tus datos validados de {selectedYear} no se pierden</span>
+                  </p>
+                  <p className="text-[11px] text-emerald-900 leading-relaxed">
+                    Tienes <strong>{liquidation.validatedMonthsCount}/12 meses validados</strong> en {selectedYear}. Seguirán guardados por mes y año (con sus horas, jornada, IRPF y sueldos congelados) y podrás volver a consultarlos cuando quieras.
+                  </p>
+                </div>
+
+                <div
+                  className={`p-3 rounded-2xl border space-y-1 ${
+                    targetAlreadyConfigured
+                      ? 'bg-blue-50 border-blue-200 text-blue-950'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <p className="font-bold">
+                    {targetAlreadyConfigured
+                      ? `El Convenio de ${yearTransitionTarget} ya tiene tablas propias`
+                      : `Configurar horas anuales y sueldo para ${yearTransitionTarget}`}
+                  </p>
+                  <p className="text-[11px] leading-relaxed">
+                    {targetAlreadyConfigured
+                      ? `Puedes revisar o actualizar las horas anuales (${convenio.ratesByYear[yearTransitionTarget].horasJornadaAnual} h) y salarios de ${yearTransitionTarget} si cambian respecto al año anterior.`
+                      : `Como cada año varían las horas anuales y las tablas salariales, te recomendamos crear/actualizar el Convenio ${yearTransitionTarget} (puedes copiar o aplicar un % IPC y ajustar las horas).`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = yearTransitionTarget;
+                    setYearTransitionTarget(null);
+                    onChangeYear(target);
+                    showToast(`Cambiado al ejercicio ${target}. Tus nóminas validadas de años anteriores siguen guardadas.`);
+                  }}
+                  className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-bold text-xs cursor-pointer transition-colors"
+                >
+                  Solo cambiar a {yearTransitionTarget}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = yearTransitionTarget;
+                    setYearTransitionTarget(null);
+                    if (onChangeYearAndOpenConvenio) {
+                      onChangeYearAndOpenConvenio(target);
+                    } else {
+                      onChangeYear(target);
+                      onOpenConvenioModal?.();
+                    }
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
+                >
+                  <span>Ir a {yearTransitionTarget} y actualizar Convenio</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Aviso no bloqueante */}
       {toastMsg && (

@@ -22,7 +22,7 @@ import {
   Coffee,
   Bed,
 } from 'lucide-react';
-import { ConvenioInfo, ConvenioYearRate } from '../types';
+import { ConvenioInfo, ConvenioYearRate, ValidatedMonthsMap } from '../types';
 import { generateProrrogaYearRate, DEFAULT_CONVENIO_ZARAGOZA } from '../data/convenioZaragoza';
 import { formatCurrency } from '../utils/exporter';
 
@@ -32,6 +32,7 @@ interface ConvenioModalProps {
   convenio?: ConvenioInfo;
   onSaveConvenio: (newConvenio: ConvenioInfo) => void;
   currentYear: number;
+  validatedMonths?: ValidatedMonthsMap;
 }
 
 interface ConceptDefinition {
@@ -220,6 +221,7 @@ export const ConvenioModal: React.FC<ConvenioModalProps> = ({
   convenio = DEFAULT_CONVENIO_ZARAGOZA,
   onSaveConvenio,
   currentYear = 2026,
+  validatedMonths,
 }) => {
   // Build clean sanitized rates record starting at 2026
   const getCleanedRates = (): Record<number, ConvenioYearRate> => {
@@ -249,20 +251,6 @@ export const ConvenioModal: React.FC<ConvenioModalProps> = ({
     return currentYear >= 2026 ? currentYear : 2026;
   });
 
-  // Re-synchronize state whenever modal opens or props update
-  useEffect(() => {
-    if (isOpen) {
-      const cleaned = getCleanedRates();
-      setActiveRates(cleaned);
-      const targetYear = currentYear >= 2026 && cleaned[currentYear] ? currentYear : 2026;
-      setSelectedYearTab(targetYear);
-      setIsAddingNewYear(false);
-      setShowConfirmModal(false);
-      setSaveSuccessMessage(null);
-      setYearToDelete(null);
-    }
-  }, [isOpen, convenio, currentYear]);
-
   // New Year Creation Drawer State
   const [isAddingNewYear, setIsAddingNewYear] = useState(false);
   const [newYearTarget, setNewYearTarget] = useState<number>(2027);
@@ -274,6 +262,45 @@ export const ConvenioModal: React.FC<ConvenioModalProps> = ({
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
   const [yearToDelete, setYearToDelete] = useState<number | null>(null);
   const [jsonImportError, setJsonImportError] = useState<string | null>(null);
+
+  const validatedYearsSummary = useMemo(() => {
+    if (!validatedMonths) return [];
+    const counts = new Map<number, number>();
+    Object.values(validatedMonths).forEach((rec) => {
+      if (!rec?.year) return;
+      counts.set(rec.year, (counts.get(rec.year) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([yr, count]) => ({ yr, count }));
+  }, [validatedMonths]);
+
+  // Re-synchronize state whenever modal opens or props update
+  useEffect(() => {
+    if (isOpen) {
+      const cleaned = getCleanedRates();
+      setActiveRates(cleaned);
+      const hasCurrentYear = currentYear >= 2026 && Boolean(cleaned[currentYear]);
+      if (hasCurrentYear) {
+        setSelectedYearTab(currentYear);
+        setIsAddingNewYear(false);
+        setNewYearTarget(Math.min(2040, currentYear + 1));
+      } else {
+        const available = Object.keys(cleaned).map(Number).filter((y) => y >= 2026);
+        const fallbackYear = available.length > 0 ? Math.max(...available) : 2026;
+        setSelectedYearTab(fallbackYear);
+        if (currentYear > 2026) {
+          setIsAddingNewYear(true);
+          setNewYearTarget(currentYear);
+        } else {
+          setIsAddingNewYear(false);
+        }
+      }
+      setShowConfirmModal(false);
+      setSaveSuccessMessage(null);
+      setYearToDelete(null);
+    }
+  }, [isOpen, convenio, currentYear]);
 
   if (!isOpen) return null;
 
@@ -493,9 +520,17 @@ export const ConvenioModal: React.FC<ConvenioModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="p-5 space-y-4 overflow-y-auto">
-          {/* Gross-before-taxes notice */}
-          <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-2xl text-[11px] text-blue-900 leading-relaxed">
-            <strong>Importes en BRUTO (antes de impuestos):</strong> todas las cuantías subidas o editadas aquí en el convenio se utilizan primero para calcular íntegramente el <strong>Total Bruto Devengado</strong> de cada concepto de la nómina antes de aplicar Seguridad Social e I.R.P.F.
+          {/* Gross-before-taxes & multi-year protection notice */}
+          <div className="p-3 bg-blue-50/80 border border-blue-200 rounded-2xl text-[11px] text-blue-900 leading-relaxed space-y-1">
+            <p>
+              <strong>Importes en BRUTO (antes de impuestos):</strong> las horas anuales y cuantías configuradas aquí para cada año calculan íntegramente el <strong>Total Bruto Devengado</strong> de ese ejercicio.
+            </p>
+            {validatedYearsSummary.length > 0 && (
+              <p className="text-emerald-900 font-semibold">
+                Nóminas validadas protegidas:{' '}
+                {validatedYearsSummary.map((s) => `${s.yr} (${s.count}/12 meses)`).join(' · ')}. Crear o actualizar otro año no altera las nóminas ya validadas.
+              </p>
+            )}
           </div>
 
           {/* Success Banner */}

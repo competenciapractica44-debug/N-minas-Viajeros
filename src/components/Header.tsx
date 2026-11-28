@@ -1,6 +1,6 @@
 import React from 'react';
 import { FileText, Table, Calendar, ShieldAlert, User as UserIcon, RefreshCw, Check } from 'lucide-react';
-import { ConvenioInfo, WorkerProfile, PayrollBreakdown } from '../types';
+import { ConvenioInfo, WorkerProfile, PayrollBreakdown, ValidatedMonthsMap } from '../types';
 import { User as FirebaseUser } from 'firebase/auth';
 import { DriveSyncBadge } from './DriveSyncBadge';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -14,6 +14,7 @@ interface HeaderProps {
   convenio: ConvenioInfo;
   profile: WorkerProfile;
   payroll: PayrollBreakdown;
+  validatedMonths?: ValidatedMonthsMap;
   onOpenConvenioModal: () => void;
   onOpenProfileModal: () => void;
   onExportPDF: () => void;
@@ -44,6 +45,7 @@ export const Header: React.FC<HeaderProps> = ({
   convenio,
   profile,
   payroll,
+  validatedMonths,
   onOpenConvenioModal,
   onOpenProfileModal,
   onExportPDF,
@@ -59,9 +61,9 @@ export const Header: React.FC<HeaderProps> = ({
   isUpdatingDrive = false,
   onActualizarDrive,
 }) => {
-  const isExpiringSoon = selectedYear >= 2026;
+  const hasExplicitConvenioYear = Boolean(convenio?.ratesByYear?.[selectedYear]);
 
-  // Dynamic available years starting strictly at 2026 (excluding 2024 and 2025)
+  // Dynamic available years starting strictly at 2026 (plus configured Convenio years, validated years, and next year)
   const availableYears = React.useMemo(() => {
     const yearsSet = new Set<number>([2026, 2027]);
     if (convenio?.ratesByYear) {
@@ -70,9 +72,18 @@ export const Header: React.FC<HeaderProps> = ({
         if (yNum >= 2026) yearsSet.add(yNum);
       });
     }
-    if (selectedYear >= 2026) yearsSet.add(selectedYear);
+    if (validatedMonths) {
+      Object.keys(validatedMonths).forEach((mKey) => {
+        const yNum = Number(mKey.split('-')[0]);
+        if (yNum >= 2026) yearsSet.add(yNum);
+      });
+    }
+    if (selectedYear >= 2026) {
+      yearsSet.add(selectedYear);
+      if (selectedYear + 1 <= 2040) yearsSet.add(selectedYear + 1);
+    }
     return Array.from(yearsSet).sort((a, b) => a - b);
-  }, [convenio, selectedYear]);
+  }, [convenio, validatedMonths, selectedYear]);
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
@@ -133,19 +144,25 @@ export const Header: React.FC<HeaderProps> = ({
             <Calendar className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
 
-          {/* Convenio Renewal Badge / Trigger */}
+          {/* Convenio Year Badge / Trigger */}
           <button
             onClick={onOpenConvenioModal}
-            title="Ver o actualizar tablas del Convenio Colectivo"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors border ${
-              isExpiringSoon
+            title={
+              hasExplicitConvenioYear
+                ? `Ver o actualizar horas anuales y sueldos del Convenio ${selectedYear}`
+                : `El año ${selectedYear} hereda tablas de otro año. Pulsa para configurar sus horas anuales y sueldos.`
+            }
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg transition-colors border cursor-pointer ${
+              !hasExplicitConvenioYear
                 ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
                 : 'bg-blue-50 text-blue-700 border-blue-200/70 hover:bg-blue-100'
             }`}
           >
-            <ShieldAlert className={`w-3.5 h-3.5 shrink-0 ${isExpiringSoon ? 'text-amber-600' : 'text-blue-600'}`} />
+            <ShieldAlert className={`w-3.5 h-3.5 shrink-0 ${!hasExplicitConvenioYear ? 'text-amber-600' : 'text-blue-600'}`} />
             <span>Convenio {selectedYear}</span>
-            {isExpiringSoon && <span className="text-[10px] font-semibold text-amber-600">(Vence)</span>}
+            {!hasExplicitConvenioYear && (
+              <span className="text-[10px] font-bold text-amber-700">(Configurar)</span>
+            )}
           </button>
         </div>
 

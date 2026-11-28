@@ -14,6 +14,9 @@ import {
   Lock,
   Unlock,
   ShieldCheck,
+  ChevronLeft,
+  ChevronRight,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   PayrollBreakdown,
@@ -58,6 +61,7 @@ interface NominaViewProps {
   isValidatingMonth?: boolean;
   onValidateMonth?: () => Promise<{ success: boolean; driveSaved: boolean; message: string }>;
   onUnvalidateMonth?: () => Promise<void> | void;
+  onOpenConvenioModal?: () => void;
 }
 
 export const NominaView: React.FC<NominaViewProps> = ({
@@ -81,10 +85,12 @@ export const NominaView: React.FC<NominaViewProps> = ({
   onRecalculate,
   hasUnsavedChanges = false,
   validatedMonth,
+  validatedMonths,
   annualSummary,
   isValidatingMonth,
   onValidateMonth,
   onUnvalidateMonth,
+  onOpenConvenioModal,
 }) => {
   const [showExtrasDetails, setShowExtrasDetails] = useState(false);
   const [showUnvalidateConfirm, setShowUnvalidateConfirm] = useState(false);
@@ -441,16 +447,150 @@ export const NominaView: React.FC<NominaViewProps> = ({
     (payroll.prevMonthCutoffWorkedDays || 0) + (payroll.currentMonthCutoffWorkedDays || 0);
   const hasSplitCycle = payroll.extrasCutoffMode !== 'mes_natural';
 
+  const availableNominaYears = (() => {
+    const yrs = new Set<number>([2026, 2027, selectedYear]);
+    if (selectedYear + 1 <= 2040) yrs.add(selectedYear + 1);
+    if (convenio?.ratesByYear) {
+      Object.keys(convenio.ratesByYear).forEach((k) => {
+        const yNum = Number(k);
+        if (yNum >= 2026) yrs.add(yNum);
+      });
+    }
+    if (validatedMonths) {
+      Object.keys(validatedMonths).forEach((mKey) => {
+        const yNum = Number(mKey.split('-')[0]);
+        if (yNum >= 2026) yrs.add(yNum);
+      });
+    }
+    return Array.from(yrs).sort((a, b) => a - b);
+  })();
+  const hasExplicitConvenioYear = Boolean(convenio?.ratesByYear?.[selectedYear]);
+
+  const handlePrevNominaMonth = () => {
+    if (!onSelectMonth) return;
+    if (selectedMonth === 1) {
+      if (selectedYear > 2026) {
+        onSelectMonth(12, selectedYear - 1);
+      } else {
+        onSelectMonth(12, 2025);
+      }
+    } else {
+      onSelectMonth(selectedMonth - 1, selectedYear);
+    }
+  };
+
+  const handleNextNominaMonth = () => {
+    if (!onSelectMonth) return;
+    if (selectedMonth === 12) {
+      onSelectMonth(1, Math.min(2040, selectedYear + 1));
+    } else {
+      onSelectMonth(selectedMonth + 1, selectedYear);
+    }
+  };
+
   return (
     <div className="max-w-4xl mx-auto px-4 py-4 pb-28 space-y-4">
+      {/* Cabecera clara de Mes y Año de la Nómina */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-xs font-black uppercase tracking-wider shadow-2xs">
+            Nómina
+          </span>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
+            {monthName} {selectedYear}
+          </h1>
+          {validatedMonth ? (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+              <Lock className="w-3 h-3" />
+              <span>Validada y guardada</span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
+              <span>Borrador en vivo</span>
+            </span>
+          )}
+          <span className="text-[11px] font-semibold text-slate-500">
+            · {hasSplitCycle ? `Ciclo ${payroll.extrasCutoffPeriod}` : 'Mes natural'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {onSelectMonth && (
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={handlePrevNominaMonth}
+                disabled={selectedYear === 2025 && selectedMonth === 12}
+                title="Mes anterior"
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <select
+                aria-label="Seleccionar mes de la nómina"
+                value={selectedMonth}
+                onChange={(e) => onSelectMonth(Number(e.target.value), selectedYear)}
+                className="bg-transparent text-xs font-bold text-slate-800 px-1.5 py-1 focus:outline-none cursor-pointer"
+              >
+                {MONTHS_FULL_ES.map((mLabel, idx) => (
+                  <option key={mLabel} value={idx + 1}>
+                    {mLabel}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Seleccionar año de la nómina"
+                value={selectedYear}
+                onChange={(e) => onSelectMonth(selectedMonth, Number(e.target.value))}
+                className="bg-transparent text-xs font-extrabold text-blue-700 px-1.5 py-1 focus:outline-none cursor-pointer"
+              >
+                {selectedYear === 2025 && <option value={2025}>2025</option>}
+                {availableNominaYears.map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleNextNominaMonth}
+                disabled={selectedYear >= 2040 && selectedMonth === 12}
+                title="Mes siguiente"
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-40 cursor-pointer transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {onOpenConvenioModal && (
+            <button
+              type="button"
+              onClick={onOpenConvenioModal}
+              title={`Configurar o revisar horas anuales y sueldos del Convenio ${selectedYear}`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                !hasExplicitConvenioYear
+                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200'
+              }`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>Convenio {selectedYear}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Hero Card: Líquido Total a Percibir (Net Pay) */}
       <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 text-white rounded-3xl p-5 sm:p-7 shadow-lg relative overflow-hidden">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <span className="text-xs uppercase font-bold tracking-wider text-emerald-400 flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              Líquido Total a Percibir (Neto)
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs uppercase font-bold tracking-wider text-emerald-400 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                Líquido Total a Percibir (Neto) · {monthName} {payroll.year}
+              </span>
+            </div>
             <div className="text-3xl sm:text-4xl font-black font-mono tracking-tight text-white">
               {formatCurrency(payroll.liquidoPercibir)}
             </div>
