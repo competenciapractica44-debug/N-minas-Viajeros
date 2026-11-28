@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Search, Plus, Edit2, Clock, CheckCircle2, Award, ShieldCheck, RefreshCw, Trash2, Calendar, Moon, Check } from 'lucide-react';
+import { Search, Plus, Edit2, Clock, CheckCircle2, Award, ShieldCheck, RefreshCw, Trash2, Calendar, Moon, CloudUpload, CloudDownload } from 'lucide-react';
 import { ShiftDefinition, ConvenioInfo } from '../types';
 import { formatCurrency } from '../utils/exporter';
 import { computeShiftRateFromConvenio } from '../utils/calculator';
@@ -16,7 +16,9 @@ interface TurnosBDViewProps {
   convenio?: ConvenioInfo;
   hasUnsavedChanges?: boolean;
   isUpdatingDrive?: boolean;
-  onActualizarDrive?: () => void;
+  isPullingFromDrive?: boolean;
+  onSaveToDrive?: () => void;
+  onPullFromDrive?: () => void;
 }
 
 type DayFilterType = 'todos' | 'laborable' | 'sabado' | 'festivo';
@@ -46,7 +48,9 @@ export const TurnosBDView: React.FC<TurnosBDViewProps> = ({
   convenio,
   hasUnsavedChanges = false,
   isUpdatingDrive = false,
-  onActualizarDrive,
+  isPullingFromDrive = false,
+  onSaveToDrive,
+  onPullFromDrive,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDayType, setSelectedDayType] = useState<DayFilterType>('todos');
@@ -196,30 +200,46 @@ export const TurnosBDView: React.FC<TurnosBDViewProps> = ({
                 <span>·</span>
                 <span>{shifts.length} turnos en base de datos</span>
               </div>
-              {onActualizarDrive && (
-                <button
-                  type="button"
-                  onClick={onActualizarDrive}
-                  disabled={isUpdatingDrive}
-                  title="Recalcular todos los meses con las tarifas actuales y guardar en Google Drive"
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                    isUpdatingDrive
-                      ? 'bg-amber-500 text-white border-amber-600 cursor-wait'
-                      : hasUnsavedChanges
-                      ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-300/70 cursor-pointer'
-                      : 'bg-white hover:bg-emerald-50 text-emerald-800 border-emerald-200 cursor-pointer'
-                  }`}
-                >
-                  {isUpdatingDrive ? (
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  ) : hasUnsavedChanges ? (
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  ) : (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  )}
-                  <span>{isUpdatingDrive ? 'Actualizando...' : hasUnsavedChanges ? 'Actualizar cambios en Drive' : 'Actualizar Drive'}</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {onPullFromDrive && (
+                  <button
+                    type="button"
+                    onClick={onPullFromDrive}
+                    disabled={isPullingFromDrive || isUpdatingDrive}
+                    title="Traer los turnos guardados desde Google Drive"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200 cursor-pointer disabled:opacity-60"
+                  >
+                    {isPullingFromDrive ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CloudDownload className="w-3.5 h-3.5 text-blue-600" />
+                    )}
+                    <span>{isPullingFromDrive ? 'Trayendo...' : 'Traer de Drive'}</span>
+                  </button>
+                )}
+                {onSaveToDrive && (
+                  <button
+                    type="button"
+                    onClick={onSaveToDrive}
+                    disabled={isUpdatingDrive || isPullingFromDrive}
+                    title="Guardar en Google Drive la base de turnos tal como está ahora"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
+                      isUpdatingDrive
+                        ? 'bg-amber-500 text-white border-amber-600 cursor-wait'
+                        : hasUnsavedChanges
+                        ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-300/70 cursor-pointer'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer'
+                    }`}
+                  >
+                    {isUpdatingDrive ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CloudUpload className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isUpdatingDrive ? 'Guardando...' : 'Guardar en Drive'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

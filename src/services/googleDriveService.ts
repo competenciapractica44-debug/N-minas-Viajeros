@@ -235,8 +235,8 @@ export async function findFileInFolder(
   const data = await response.json();
   const files: DriveFileInfo[] = data.files || [];
   if (files.length > 0) {
-    // Prefer the most recently modified non-empty file if duplicates exist
-    const nonEmpty = files.find((f) => f.size === undefined || Number(f.size) > 2);
+    // Prefer the most recently modified non-empty file if duplicates exist ('[]' / '{}' is 2 bytes)
+    const nonEmpty = files.find((f) => f.size === undefined || Number(f.size) >= 2);
     return nonEmpty || files[0];
   }
   return null;

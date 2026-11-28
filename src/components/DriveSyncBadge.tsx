@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
-import { Cloud, CloudCheck, RefreshCw, LogOut, Check, Folder, ChevronDown, ExternalLink } from 'lucide-react';
+import { CloudUpload, CloudDownload, RefreshCw, LogOut, Folder, ChevronDown, ExternalLink } from 'lucide-react';
 import { User } from 'firebase/auth';
 
 interface DriveSyncBadgeProps {
   user: User | null;
   isSyncing: boolean;
+  isPullingFromDrive?: boolean;
+  isSavingToDrive?: boolean;
   hasUnsavedChanges?: boolean;
   lastSyncTime: Date | null;
   nominasFolderUrl?: string;
-  onManualSync: () => void;
+  onPullFromDrive: () => void;
+  onSaveToDrive?: () => void;
   onOpenLogin: () => void;
   onLogout: () => void;
 }
@@ -16,10 +19,13 @@ interface DriveSyncBadgeProps {
 export const DriveSyncBadge: React.FC<DriveSyncBadgeProps> = ({
   user,
   isSyncing,
+  isPullingFromDrive = false,
+  isSavingToDrive = false,
   hasUnsavedChanges = false,
   lastSyncTime,
   nominasFolderUrl,
-  onManualSync,
+  onPullFromDrive,
+  onSaveToDrive,
   onOpenLogin,
   onLogout,
 }) => {
@@ -142,22 +148,43 @@ export const DriveSyncBadge: React.FC<DriveSyncBadgeProps> = ({
                 </a>
               )}
 
+              {onSaveToDrive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSaveToDrive();
+                    setIsMenuOpen(false);
+                  }}
+                  disabled={isSyncing || isSavingToDrive || isPullingFromDrive}
+                  className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-xl font-semibold transition-colors disabled:opacity-50 ${
+                    hasUnsavedChanges
+                      ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'text-emerald-700 hover:bg-emerald-50'
+                  }`}
+                >
+                  <CloudUpload className={`w-3.5 h-3.5 ${hasUnsavedChanges ? 'text-amber-600' : 'text-emerald-600'}`} />
+                  <span>
+                    {isSavingToDrive
+                      ? 'Guardando en Drive...'
+                      : 'Guardar todo en Drive (como está)'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
-                  onManualSync();
+                  onPullFromDrive();
                   setIsMenuOpen(false);
                 }}
-                disabled={isSyncing}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-slate-700 hover:bg-slate-50 font-semibold transition-colors disabled:opacity-50"
+                disabled={isSyncing || isPullingFromDrive || isSavingToDrive}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-blue-700 hover:bg-blue-50 font-semibold transition-colors disabled:opacity-50"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${hasUnsavedChanges ? 'text-amber-600' : 'text-blue-600'} ${isSyncing ? 'animate-spin' : ''}`} />
+                <CloudDownload className="w-3.5 h-3.5 text-blue-600" />
                 <span>
-                  {isSyncing
-                    ? 'Sincronizando ahora...'
-                    : hasUnsavedChanges
-                    ? 'Actualizar y subir cambios a Drive'
-                    : 'Sincronizar con Drive ahora'}
+                  {isPullingFromDrive
+                    ? 'Trayendo de Drive...'
+                    : 'Traer datos guardados de Drive'}
                 </span>
               </button>
 

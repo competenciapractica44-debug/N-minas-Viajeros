@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileText, Table, Calendar, ShieldAlert, User as UserIcon, RefreshCw, Check } from 'lucide-react';
+import { FileText, Table, Calendar, ShieldAlert, User as UserIcon, RefreshCw, CloudUpload, CloudDownload } from 'lucide-react';
 import { ConvenioInfo, WorkerProfile, PayrollBreakdown, ValidatedMonthsMap } from '../types';
 import { User as FirebaseUser } from 'firebase/auth';
 import { DriveSyncBadge } from './DriveSyncBadge';
@@ -23,12 +23,13 @@ interface HeaderProps {
   isSyncing: boolean;
   lastSyncTime: Date | null;
   nominasFolderUrl?: string;
-  onManualSync: () => void;
+  isPullingFromDrive?: boolean;
+  onPullFromDrive: () => void;
   onOpenLogin: () => void;
   onLogout: () => void;
   hasUnsavedChanges?: boolean;
   isUpdatingDrive?: boolean;
-  onActualizarDrive?: () => void;
+  onSaveToDrive?: () => void;
 }
 
 const MONTH_NAMES = [
@@ -54,12 +55,13 @@ export const Header: React.FC<HeaderProps> = ({
   isSyncing,
   lastSyncTime,
   nominasFolderUrl,
-  onManualSync,
+  isPullingFromDrive = false,
+  onPullFromDrive,
   onOpenLogin,
   onLogout,
   hasUnsavedChanges = false,
   isUpdatingDrive = false,
-  onActualizarDrive,
+  onSaveToDrive,
 }) => {
   const hasExplicitConvenioYear = Boolean(convenio?.ratesByYear?.[selectedYear]);
 
@@ -167,33 +169,46 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Action Controls & Profile */}
-        <div className="flex items-center gap-2">
-          {onActualizarDrive && (
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={onPullFromDrive}
+            disabled={isPullingFromDrive || isUpdatingDrive}
+            title="Traer los datos guardados en Google Drive a la app"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-xl transition-all border shrink-0 bg-blue-50 hover:bg-blue-100 text-blue-700 border-blue-200 cursor-pointer disabled:opacity-60"
+          >
+            {isPullingFromDrive ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <CloudDownload className="w-3.5 h-3.5 text-blue-600" />
+            )}
+            <span className="hidden md:inline">{isPullingFromDrive ? 'Trayendo...' : 'Traer Drive'}</span>
+          </button>
+
+          {onSaveToDrive && (
             <button
               type="button"
-              onClick={onActualizarDrive}
-              disabled={isUpdatingDrive}
+              onClick={onSaveToDrive}
+              disabled={isUpdatingDrive || isPullingFromDrive}
               title={
                 hasUnsavedChanges
-                  ? 'Recalcular todos los meses y guardar cambios pendientes en Google Drive'
-                  : 'Recalcular todos los meses y actualizar en Google Drive'
+                  ? 'Guardar en Google Drive los cambios locales tal como están ahora'
+                  : 'Guardar en Google Drive el estado actual tal como está en la app'
               }
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl transition-all border shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-xl transition-all border shrink-0 ${
                 isUpdatingDrive
                   ? 'bg-amber-500 text-white border-amber-600 shadow-sm cursor-wait'
                   : hasUnsavedChanges
                   ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-300/70 cursor-pointer'
-                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200 cursor-pointer'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer'
               }`}
             >
               {isUpdatingDrive ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : hasUnsavedChanges ? (
-                <RefreshCw className="w-3.5 h-3.5" />
               ) : (
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                <CloudUpload className="w-3.5 h-3.5" />
               )}
-              <span>{isUpdatingDrive ? 'Actualizando...' : 'Actualizar'}</span>
+              <span>{isUpdatingDrive ? 'Guardando...' : 'Guardar Drive'}</span>
               {hasUnsavedChanges && !isUpdatingDrive && (
                 <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
               )}
@@ -205,11 +220,14 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Google Drive Status & User Badge */}
           <DriveSyncBadge
             user={user}
-            isSyncing={isSyncing || isUpdatingDrive}
+            isSyncing={isSyncing || isUpdatingDrive || isPullingFromDrive}
+            isPullingFromDrive={isPullingFromDrive}
+            isSavingToDrive={isUpdatingDrive}
             hasUnsavedChanges={hasUnsavedChanges}
             lastSyncTime={lastSyncTime}
             nominasFolderUrl={nominasFolderUrl}
-            onManualSync={onManualSync}
+            onPullFromDrive={onPullFromDrive}
+            onSaveToDrive={onSaveToDrive}
             onOpenLogin={onOpenLogin}
             onLogout={onLogout}
           />

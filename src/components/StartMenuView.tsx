@@ -9,6 +9,9 @@ import {
   SlidersHorizontal,
   ShieldAlert,
   Cloud,
+  CloudUpload,
+  CloudDownload,
+  RefreshCw,
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react';
@@ -25,11 +28,15 @@ interface StartMenuViewProps {
   assignedDaysCount: number;
   user: FirebaseUser | null;
   isSyncing: boolean;
+  isPullingFromDrive?: boolean;
+  isUpdatingDrive?: boolean;
+  hasUnsavedChanges?: boolean;
   onOpenProfileModal: () => void;
   onOpenConvenioModal: () => void;
   onSelectTab: (tab: string) => void;
   onOpenLogin: () => void;
-  onManualSync: () => void;
+  onPullFromDrive: () => void;
+  onSaveToDrive: () => void;
 }
 
 export const StartMenuView: React.FC<StartMenuViewProps> = ({
@@ -41,11 +48,15 @@ export const StartMenuView: React.FC<StartMenuViewProps> = ({
   assignedDaysCount,
   user,
   isSyncing,
+  isPullingFromDrive = false,
+  isUpdatingDrive = false,
+  hasUnsavedChanges = false,
   onOpenProfileModal,
   onOpenConvenioModal,
   onSelectTab,
   onOpenLogin,
-  onManualSync,
+  onPullFromDrive,
+  onSaveToDrive,
 }) => {
   const isProfileConfigured = Boolean(profile.name?.trim());
   const jornadaPct =
@@ -82,15 +93,40 @@ export const StartMenuView: React.FC<StartMenuViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             {user ? (
-              <button
-                type="button"
-                onClick={onManualSync}
-                disabled={isSyncing}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors cursor-pointer disabled:opacity-60"
-              >
-                <Cloud className="w-4 h-4" />
-                <span>{isSyncing ? 'Sincronizando Drive...' : 'Drive conectado · Sincronizar'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={onPullFromDrive}
+                  disabled={isSyncing || isPullingFromDrive || isUpdatingDrive}
+                  title="Traer los datos guardados desde Google Drive"
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isPullingFromDrive ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CloudDownload className="w-4 h-4 text-blue-600" />
+                  )}
+                  <span>{isPullingFromDrive ? 'Trayendo de Drive...' : 'Traer de Drive'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onSaveToDrive}
+                  disabled={isUpdatingDrive || isPullingFromDrive}
+                  title="Guardar en Google Drive todo tal y como está en la app"
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-60 ${
+                    hasUnsavedChanges
+                      ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-sm ring-2 ring-amber-300/70'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                  }`}
+                >
+                  {isUpdatingDrive ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-4 h-4" />
+                  )}
+                  <span>{isUpdatingDrive ? 'Guardando en Drive...' : 'Guardar en Drive'}</span>
+                </button>
+              </>
             ) : (
               <button
                 type="button"

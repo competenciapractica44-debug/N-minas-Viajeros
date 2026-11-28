@@ -59,7 +59,7 @@ import { PublicFooter, PublicLegalPage } from './components/PublicFooter';
 import { LegalPageView } from './components/LegalPageView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ConfirmModal } from './components/ConfirmModal';
-import { RefreshCw, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { RefreshCw, AlertTriangle, CheckCircle2, CloudUpload } from 'lucide-react';
 
 function getPublicPageFromUrl(): PublicLegalPage | null {
   if (typeof window === 'undefined') return null;
@@ -157,8 +157,17 @@ function normalizeAssignmentsList(rawList: DayAssignment[], availableShifts?: Sh
     const yr = parseInt(dateKey.split('-')[0], 10);
     if (isNaN(yr) || dateKey < '2025-12-01') continue;
 
+    // Si el turno fue desasignado explícitamente (isRest/isVacation/isSickLeave presentes en falso y sin shiftCode),
+    // no resucitar el turno a partir de un shiftId o shiftSnapshot residual.
+    const wasExplicitlyCleared =
+      'isRest' in a &&
+      !a.shiftCode &&
+      !a.isRest &&
+      !a.isVacation &&
+      !a.isSickLeave;
+
     let resolvedCode = mapLegacyShiftCode(a.shiftCode);
-    if (!resolvedCode && a.shiftId) {
+    if (!resolvedCode && a.shiftId && !wasExplicitlyCleared) {
       if (a.shiftId === 'D' || a.shiftId === 'V' || a.shiftId === 'B') {
         resolvedCode = a.shiftId;
       } else if (availableShifts) {
@@ -167,10 +176,15 @@ function normalizeAssignmentsList(rawList: DayAssignment[], availableShifts?: Sh
       }
     }
 
+    const hasActiveShift = Boolean(resolvedCode || a.isRest || a.isVacation || a.isSickLeave);
     const item: DayAssignment = {
       ...a,
       date: dateKey,
       shiftCode: resolvedCode,
+      shiftId: hasActiveShift ? a.shiftId : undefined,
+      shiftSnapshot: hasActiveShift ? a.shiftSnapshot : undefined,
+      customStartTime: hasActiveShift ? a.customStartTime : undefined,
+      customEndTime: hasActiveShift ? a.customEndTime : undefined,
       extras: Array.isArray(a.extras) ? a.extras : [],
     };
     const existing = byDate.get(dateKey);
@@ -586,11 +600,15 @@ export default function App() {
   const [authRedirectError, setAuthRedirectError] = useState<string | null>(null);
   const [dirtyDatasets, setDirtyDatasets] = useState<DirtyDatasetsMap>(() => readPendingSyncDirtyMap());
   const [isUpdatingDrive, setIsUpdatingDrive] = useState(false);
+  const [isPullingFromDrive, setIsPullingFromDrive] = useState(false);
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
+  const [isPullConfirmOpen, setIsPullConfirmOpen] = useState(false);
   const hasInitialDriveSyncDoneRef = React.useRef(false);
   const syncPromiseRef = React.useRef<Promise<void> | null>(null);
   const hasPendingLocalSyncRef = React.useRef(Object.values(readPendingSyncDirtyMap()).some(Boolean));
   const pendingActualizarAfterLoginRef = React.useRef(false);
+  const pendingPullAfterLoginRef = React.useRef(false);
+  const localEditEpochRef = React.useRef(0);
   const isApplyingRemoteSyncRef = React.useRef(false);
   const lastSyncedAssignmentsJsonRef = React.useRef<string | null>(null);
   const [payrollCalcNonce, setPayrollCalcNonce] = useState(0);
@@ -605,6 +623,7 @@ export default function App() {
   );
 
   const markDatasetsDirty = (...keys: SyncDatasetKey[]) => {
+    localEditEpochRef.current += 1;
     setDirtyDatasets((prev) => {
       const next: DirtyDatasetsMap = { ...prev };
       let changed = false;
@@ -683,8 +702,14 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Función principal de sincronización con Google Drive (Direxis / Nóminas)
-  const syncWithDrive = async (token: string, isManual = false): Promise<void> => {
+  // Función de lectura desde Google Drive (Direxis / Nóminas)
+  const syncWithDrive = async (
+    token: string,
+    options?: { isManual?: boolean; forcePullRemote?: boolean }
+  ): Promise<void> => {
+    const isManual = Boolean(options?.isManual);
+    const forcePullRemote = Boolean(options?.forcePullRemote);
+
     if (syncPromiseRef.current && !isManual) {
       return syncPromiseRef.current;
     }
@@ -692,23 +717,28 @@ export default function App() {
       await syncPromiseRef.current;
     }
 
+    const startEpoch = localEditEpochRef.current;
+
     const run = (async () => {
       setIsDriveSyncing(true);
+      if (forcePullRemote) {
+        setIsPullingFromDrive(true);
+      }
       setDriveSyncError(null);
       try {
         const folders = await ensureDirexisHierarchy(token);
         setDriveFolders(folders);
         const currentSnapshot = latestStateRef.current;
-        const dirtySnapshot = readPendingSyncDirtyMap();
+        const dirtySnapshot = forcePullRemote ? {} : readPendingSyncDirtyMap();
         let effectiveShifts = currentSnapshot.shifts;
         let effectiveProfile = currentSnapshot.profile;
         let effectiveConvenio = currentSnapshot.convenio;
         let effectiveAssignments = currentSnapshot.assignments;
         let effectiveAnnualData = currentSnapshot.annualCalendarData;
 
-        // 1. Turnos base (respetar cambios locales pendientes si no se actualizaron en Drive)
+        // 1. Turnos base
         const turnosFile = await findFileInFolder(token, 'turnos_base.json', folders.nominasFolderId);
-        if (turnosFile && !dirtySnapshot.shifts) {
+        if (turnosFile && (forcePullRemote || !dirtySnapshot.shifts)) {
           const driveShifts = await readDriveJsonFile<ShiftDefinition[]>(token, turnosFile.id);
           if (driveShifts && Array.isArray(driveShifts) && driveShifts.length > 0) {
             const cleaned = driveShifts.map((s) => {
@@ -723,16 +753,18 @@ export default function App() {
               return s;
             });
             effectiveShifts = ensureBuiltInSpecialShifts(cleaned);
-            setShifts(effectiveShifts);
+            if (forcePullRemote || localEditEpochRef.current === startEpoch) {
+              setShifts(effectiveShifts);
+            }
           }
-        } else if (!turnosFile) {
+        } else if (!turnosFile && !forcePullRemote) {
           await saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'turnos_base.json', currentSnapshot.shifts);
         }
 
         // 2. Configuración de chófer
         let needsProfileOnboarding = false;
         const choferFile = await findFileInFolder(token, 'chofer_config.json', folders.nominasFolderId);
-        if (choferFile && !dirtySnapshot.profile) {
+        if (choferFile && (forcePullRemote || !dirtySnapshot.profile)) {
           const driveProfile = await readDriveJsonFile<WorkerProfile>(token, choferFile.id);
           if (driveProfile && driveProfile.name?.trim()) {
             effectiveProfile = {
@@ -743,22 +775,24 @@ export default function App() {
               fechaAlta: typeof driveProfile.fechaAlta === 'string' && driveProfile.fechaAlta.trim() ? driveProfile.fechaAlta.trim() : undefined,
               fechaBaja: typeof driveProfile.fechaBaja === 'string' && driveProfile.fechaBaja.trim() ? driveProfile.fechaBaja.trim() : undefined,
             };
-            isApplyingRemoteSyncRef.current = true;
-            setProfile(effectiveProfile);
-          } else if (currentSnapshot.profile.name.trim()) {
+            if (forcePullRemote || localEditEpochRef.current === startEpoch) {
+              isApplyingRemoteSyncRef.current = true;
+              setProfile(effectiveProfile);
+            }
+          } else if (!forcePullRemote && currentSnapshot.profile.name.trim()) {
             await saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'chofer_config.json', currentSnapshot.profile);
           } else {
             needsProfileOnboarding = true;
           }
-        } else if (!choferFile && currentSnapshot.profile.name.trim()) {
+        } else if (!choferFile && !forcePullRemote && currentSnapshot.profile.name.trim()) {
           await saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'chofer_config.json', currentSnapshot.profile);
         } else if (!choferFile && !currentSnapshot.profile.name.trim()) {
           needsProfileOnboarding = true;
         }
 
-        // 3. Valores del Convenio de 2026
+        // 3. Valores del Convenio
         const convenioFile = await findFileInFolder(token, 'convenio_2026.json', folders.nominasFolderId);
-        if (convenioFile && !dirtySnapshot.convenio) {
+        if (convenioFile && (forcePullRemote || !dirtySnapshot.convenio)) {
           const driveConvenio = await readDriveJsonFile<ConvenioInfo>(token, convenioFile.id);
           if (driveConvenio && driveConvenio.ratesByYear) {
             const migratedRates: Record<number, ConvenioYearRate> = {};
@@ -776,63 +810,79 @@ export default function App() {
               }
             }
             effectiveConvenio = { ...driveConvenio, ratesByYear: migratedRates };
-            isApplyingRemoteSyncRef.current = true;
-            setConvenio(effectiveConvenio);
+            if (forcePullRemote || localEditEpochRef.current === startEpoch) {
+              isApplyingRemoteSyncRef.current = true;
+              setConvenio(effectiveConvenio);
+            }
           }
-        } else if (!convenioFile) {
+        } else if (!convenioFile && !forcePullRemote) {
           await saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'convenio_2026.json', currentSnapshot.convenio);
         }
 
-        // 4. Asignaciones de Cuadrante (preservar cambios locales pendientes sin sobrescribirlos)
-        const isAssignmentsDirty = Boolean(dirtySnapshot.assignments);
+        // 4. Asignaciones de Cuadrante
         const asignacionesFile = await findFileInFolder(token, 'cuadrante_asignaciones.json', folders.nominasFolderId);
         if (asignacionesFile) {
           const driveAsignaciones = await readDriveJsonFile<DayAssignment[]>(token, asignacionesFile.id);
           if (driveAsignaciones && Array.isArray(driveAsignaciones)) {
             const normalizedDrive = normalizeAssignmentsList(driveAsignaciones, effectiveShifts);
-            const normalizedLocal = normalizeAssignmentsList(latestStateRef.current.assignments, effectiveShifts);
-            const mergedAssignments = mergeAssignmentsByDate(normalizedLocal, normalizedDrive, isAssignmentsDirty);
-            effectiveAssignments = mergedAssignments;
-            const mergedJson = JSON.stringify(mergedAssignments);
+            if (forcePullRemote) {
+              effectiveAssignments = normalizedDrive;
+              const driveJson = JSON.stringify(normalizedDrive);
+              setAssignments(normalizedDrive);
+              lastSyncedAssignmentsJsonRef.current = driveJson;
+            } else {
+              const isAssignmentsDirtyNow =
+                Boolean(dirtySnapshot.assignments) ||
+                readAssignmentsDirtyFlag() ||
+                localEditEpochRef.current !== startEpoch;
+              const normalizedLocal = normalizeAssignmentsList(latestStateRef.current.assignments, effectiveShifts);
+              const mergedAssignments = mergeAssignmentsByDate(normalizedLocal, normalizedDrive, isAssignmentsDirtyNow);
+              effectiveAssignments = mergedAssignments;
+              const mergedJson = JSON.stringify(mergedAssignments);
 
-            if (mergedJson !== JSON.stringify(latestStateRef.current.assignments)) {
-              setAssignments(mergedAssignments);
-            }
-            if (!isAssignmentsDirty) {
-              lastSyncedAssignmentsJsonRef.current = mergedJson;
+              if (mergedJson !== JSON.stringify(latestStateRef.current.assignments)) {
+                setAssignments(mergedAssignments);
+              }
+              if (!isAssignmentsDirtyNow) {
+                lastSyncedAssignmentsJsonRef.current = mergedJson;
+              }
             }
           }
-        } else {
+        } else if (!forcePullRemote) {
           const normalizedLocal = normalizeAssignmentsList(latestStateRef.current.assignments, effectiveShifts);
           effectiveAssignments = normalizedLocal;
           await saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'cuadrante_asignaciones.json', normalizedLocal);
-          if (!isAssignmentsDirty) {
+          if (!dirtySnapshot.assignments) {
             lastSyncedAssignmentsJsonRef.current = JSON.stringify(normalizedLocal);
           }
         }
 
         // 5. Catálogo de Extras
         const extrasFile = await findFileInFolder(token, 'catalogo_extras.json', folders.nominasFolderId);
-        if (extrasFile && !dirtySnapshot.extras) {
+        if (extrasFile && (forcePullRemote || !dirtySnapshot.extras)) {
           const driveExtras = await readDriveJsonFile<ExtraConcept[]>(token, extrasFile.id);
           if (driveExtras && Array.isArray(driveExtras) && driveExtras.length > 0) {
-            isApplyingRemoteSyncRef.current = true;
-            setExtras(mergeWithDefaultBuiltInExtras(driveExtras));
+            if (forcePullRemote || localEditEpochRef.current === startEpoch) {
+              isApplyingRemoteSyncRef.current = true;
+              setExtras(mergeWithDefaultBuiltInExtras(driveExtras));
+            }
           }
-        } else if (!extrasFile) {
+        } else if (!extrasFile && !forcePullRemote) {
           await saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'catalogo_extras.json', currentSnapshot.extras);
         }
 
         // 6. Ajustes personalizados del Calendario Anual y Bolsa de Horas
         const annualFile = await findFileInFolder(token, 'calendario_anual_bolsa.json', folders.nominasFolderId);
-        if (annualFile && !dirtySnapshot.annualCalendarData) {
+        if (annualFile && (forcePullRemote || !dirtySnapshot.annualCalendarData)) {
           const driveAnnual = await readDriveJsonFile<AnnualCalendarState>(token, annualFile.id);
           if (driveAnnual && typeof driveAnnual === 'object') {
             effectiveAnnualData = driveAnnual;
-            isApplyingRemoteSyncRef.current = true;
-            setAnnualCalendarData(driveAnnual);
+            if (forcePullRemote || localEditEpochRef.current === startEpoch) {
+              isApplyingRemoteSyncRef.current = true;
+              setAnnualCalendarData(driveAnnual);
+            }
           }
-        } else if (!annualFile && Object.keys(currentSnapshot.annualCalendarData).length > 0) {
+        } else if (!annualFile && !forcePullRemote && Object.keys(currentSnapshot.annualCalendarData).length > 0) {
           await saveOrUpdateDriveJsonFile(
             token,
             folders.nominasFolderId,
@@ -841,9 +891,9 @@ export default function App() {
           );
         }
 
-        // 7. Meses validados (con % jornada, % IRPF y snapshot de nóminas cerradas)
+        // 7. Meses validados
         const validatedFile = await findFileInFolder(token, 'meses_validados.json', folders.nominasFolderId);
-        if (validatedFile && !dirtySnapshot.validatedMonths) {
+        if (validatedFile && (forcePullRemote || !dirtySnapshot.validatedMonths)) {
           const driveValidated = await readDriveJsonFile<ValidatedMonthsMap>(token, validatedFile.id);
           if (driveValidated && typeof driveValidated === 'object') {
             const reconcileCtx = {
@@ -854,26 +904,31 @@ export default function App() {
               annualCalendarData: effectiveAnnualData,
             };
             const reconciledDrive = reconcileValidatedMonthsMap(driveValidated, reconcileCtx);
-            const mergedValidated = reconcileValidatedMonthsMap(
-              mergeValidatedMonths(
-                latestStateRef.current.validatedMonths,
-                reconciledDrive,
-                false
-              ),
-              reconcileCtx
-            );
-            isApplyingRemoteSyncRef.current = true;
-            setValidatedMonths(mergedValidated);
-            if (JSON.stringify(mergedValidated) !== JSON.stringify(driveValidated)) {
-              await saveOrUpdateDriveJsonFile(
-                token,
-                folders.nominasFolderId,
-                'meses_validados.json',
-                mergedValidated
+            if (forcePullRemote) {
+              isApplyingRemoteSyncRef.current = true;
+              setValidatedMonths(reconciledDrive);
+            } else if (localEditEpochRef.current === startEpoch) {
+              const mergedValidated = reconcileValidatedMonthsMap(
+                mergeValidatedMonths(
+                  latestStateRef.current.validatedMonths,
+                  reconciledDrive,
+                  false
+                ),
+                reconcileCtx
               );
+              isApplyingRemoteSyncRef.current = true;
+              setValidatedMonths(mergedValidated);
+              if (JSON.stringify(mergedValidated) !== JSON.stringify(driveValidated)) {
+                await saveOrUpdateDriveJsonFile(
+                  token,
+                  folders.nominasFolderId,
+                  'meses_validados.json',
+                  mergedValidated
+                );
+              }
             }
           }
-        } else if (!validatedFile && Object.keys(latestStateRef.current.validatedMonths).length > 0) {
+        } else if (!validatedFile && !forcePullRemote && Object.keys(latestStateRef.current.validatedMonths).length > 0) {
           await saveOrUpdateDriveJsonFile(
             token,
             folders.nominasFolderId,
@@ -886,9 +941,17 @@ export default function App() {
         const archived = await listArchivedFilesInNominas(token, folders.nominasFolderId);
         setArchivedNominas(archived);
 
+        if (forcePullRemote) {
+          clearDirtyDatasets();
+          setSaveSuccessMessage('¡Datos traídos correctamente desde Google Drive!');
+          window.setTimeout(() => setSaveSuccessMessage(null), 5000);
+        }
+
         setLastSyncTime(new Date());
         hasInitialDriveSyncDoneRef.current = true;
-        hasPendingLocalSyncRef.current = Object.values(readPendingSyncDirtyMap()).some(Boolean);
+        hasPendingLocalSyncRef.current = forcePullRemote
+          ? false
+          : Object.values(readPendingSyncDirtyMap()).some(Boolean);
 
         if (needsProfileOnboarding) {
           setIsOnboardingProfile(true);
@@ -902,6 +965,7 @@ export default function App() {
       } finally {
         isApplyingRemoteSyncRef.current = false;
         setIsDriveSyncing(false);
+        setIsPullingFromDrive(false);
         syncPromiseRef.current = null;
       }
     })();
@@ -910,22 +974,32 @@ export default function App() {
     return run;
   };
 
-  // Guardar explícitamente todos los cambios locales en Google Drive (Turnos, Turnos BD, Extras, Convenio, Perfil, Anual y todos los meses validados)
-  const handleActualizarTodo = async (options?: {
+  // Guardar explícitamente el estado exacto actual de la app en Google Drive (sobrescribe Drive tal como está aquí)
+  const handleSaveToDrive = async (options?: {
     recalculateValidatedIfNeeded?: boolean;
     overrideValidatedMonths?: ValidatedMonthsMap;
   }): Promise<boolean> => {
+    localEditEpochRef.current += 1;
     setPayrollCalcNonce((n) => n + 1);
     setLastPayrollCalculatedAt(new Date());
 
     const prevSnapshot = latestStateRef.current;
+    const normalizedAssignments = normalizeAssignmentsList(prevSnapshot.assignments, prevSnapshot.shifts);
+    if (JSON.stringify(normalizedAssignments) !== JSON.stringify(prevSnapshot.assignments)) {
+      setAssignments(normalizedAssignments);
+      latestStateRef.current = {
+        ...latestStateRef.current,
+        assignments: normalizedAssignments,
+      };
+    }
+
     const baseValidated = options?.overrideValidatedMonths || prevSnapshot.validatedMonths;
     const hasValidated = Object.keys(baseValidated).length > 0;
     const refreshedValidated = options?.overrideValidatedMonths
       ? options.overrideValidatedMonths
       : hasValidated
         ? reconcileValidatedMonthsMap(baseValidated, {
-            assignments: prevSnapshot.assignments,
+            assignments: normalizedAssignments,
             shifts: prevSnapshot.shifts,
             convenio: prevSnapshot.convenio,
             profile: prevSnapshot.profile,
@@ -947,7 +1021,7 @@ export default function App() {
     const token = accessToken || getCachedAccessToken();
     if (!currentUser || !token) {
       pendingActualizarAfterLoginRef.current = true;
-      setDriveSyncError('Conecta tu cuenta de Google Drive para subir y guardar tus cambios.');
+      setDriveSyncError('Conecta tu cuenta de Google Drive para guardar tus cambios tal como están.');
       setIsLoginModalOpen(true);
       return false;
     }
@@ -956,6 +1030,7 @@ export default function App() {
     setDriveSyncError(null);
     try {
       const currentSnapshot = latestStateRef.current;
+      const assignmentsToUpload = normalizeAssignmentsList(currentSnapshot.assignments, currentSnapshot.shifts);
       const validatedToUpload = options?.overrideValidatedMonths || currentSnapshot.validatedMonths;
 
       const folders = driveFolders || (await ensureDirexisHierarchy(token));
@@ -964,7 +1039,7 @@ export default function App() {
       const uploads: Array<Promise<unknown>> = [
         saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'turnos_base.json', currentSnapshot.shifts),
         saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'convenio_2026.json', currentSnapshot.convenio),
-        saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'cuadrante_asignaciones.json', currentSnapshot.assignments),
+        saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'cuadrante_asignaciones.json', assignmentsToUpload),
         saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'catalogo_extras.json', currentSnapshot.extras),
         saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'calendario_anual_bolsa.json', currentSnapshot.annualCalendarData),
         saveOrUpdateDriveJsonFile(token, folders.nominasFolderId, 'meses_validados.json', validatedToUpload),
@@ -1002,7 +1077,7 @@ export default function App() {
         const recAssignments =
           rec.assignmentsSnapshot && rec.assignmentsSnapshot.length > 0
             ? rec.assignmentsSnapshot
-            : currentSnapshot.assignments;
+            : assignmentsToUpload;
         const sanitizedProfileName = (recProfile.name || 'Conductor').replace(/[^a-zA-Z0-9]/g, '_');
         const pdfFileName =
           rec.drivePdfFileName || `Nomina_${mName}_${rec.year}_${sanitizedProfileName}.pdf`;
@@ -1051,22 +1126,22 @@ export default function App() {
         setArchivedNominas(updatedFiles);
       }
 
-      lastSyncedAssignmentsJsonRef.current = JSON.stringify(currentSnapshot.assignments);
+      lastSyncedAssignmentsJsonRef.current = JSON.stringify(assignmentsToUpload);
       clearDirtyDatasets();
       setDriveSyncError(null);
       setLastSyncTime(new Date());
-      setSaveSuccessMessage('¡Todo actualizado y guardado correctamente en Google Drive!');
+      setSaveSuccessMessage('¡Todo guardado en Google Drive tal y como está en la app!');
       window.setTimeout(() => setSaveSuccessMessage(null), 5000);
       return true;
     } catch (err: any) {
-      console.error('Error actualizando cambios en Google Drive:', err);
+      console.error('Error guardando cambios en Google Drive:', err);
       const msg = String(err?.message || '');
       if (msg.includes('401')) {
         pendingActualizarAfterLoginRef.current = true;
-        setDriveSyncError('Sesión de Drive caducada. Vuelve a conectar Google Drive y pulsa Actualizar para guardar tus cambios.');
+        setDriveSyncError('Sesión de Drive caducada. Vuelve a conectar Google Drive y pulsa Guardar en Drive.');
         setIsLoginModalOpen(true);
       } else {
-        setDriveSyncError('No se pudo actualizar en Google Drive. Tus cambios siguen en este dispositivo.');
+        setDriveSyncError('No se pudo guardar en Google Drive. Tus cambios siguen en este dispositivo.');
       }
       return false;
     } finally {
@@ -1105,18 +1180,30 @@ export default function App() {
     await executeLogout();
   };
 
-  // Sincronización manual bajo demanda
-  const handleManualSync = () => {
-    if (hasUnsavedChanges) {
-      void handleActualizarTodo();
+  // Traer explícitamente los datos guardados en Google Drive a la app
+  const executePullFromDrive = async () => {
+    setIsPullConfirmOpen(false);
+    const token = accessToken || getCachedAccessToken();
+    if (!currentUser || !token) {
+      pendingPullAfterLoginRef.current = true;
+      setIsLoginModalOpen(true);
       return;
     }
+    await syncWithDrive(token, { isManual: true, forcePullRemote: true });
+  };
+
+  const handlePullFromDrive = () => {
     const token = accessToken || getCachedAccessToken();
-    if (token) {
-      syncWithDrive(token, true);
-    } else {
+    if (!currentUser || !token) {
+      pendingPullAfterLoginRef.current = true;
       setIsLoginModalOpen(true);
+      return;
     }
+    if (hasUnsavedChanges) {
+      setIsPullConfirmOpen(true);
+      return;
+    }
+    void executePullFromDrive();
   };
 
   // Actualizar lista de nóminas archivadas
@@ -1268,7 +1355,7 @@ export default function App() {
     const nextTab = tab as 'inicio' | 'turnos' | 'calendario' | 'nomina' | 'extras' | 'anual';
     setCurrentTab(nextTab);
     if (nextTab === 'nomina') {
-      void recalculatePayrollFromCalendar(true);
+      void recalculatePayrollFromCalendar(false);
     }
   };
 
@@ -1549,15 +1636,32 @@ export default function App() {
     if (validatedMonths[ym]) {
       return;
     }
+    const clearingShift =
+      'shiftCode' in partial &&
+      !partial.shiftCode &&
+      !partial.isRest &&
+      !partial.isVacation &&
+      !partial.isSickLeave;
+
+    const cleanPartial: Partial<DayAssignment> = clearingShift
+      ? {
+          shiftId: undefined,
+          shiftSnapshot: undefined,
+          customStartTime: undefined,
+          customEndTime: undefined,
+          ...partial,
+        }
+      : partial;
+
     markDatasetsDirty('assignments');
     setAssignments((prev) => {
       const idx = prev.findIndex((a) => normalizeDateKey(a.date) === normalizedDate);
       if (idx >= 0) {
         const copy = [...prev];
-        copy[idx] = { ...copy[idx], ...partial, date: normalizedDate };
+        copy[idx] = { ...copy[idx], ...cleanPartial, date: normalizedDate };
         return copy;
       }
-      return [...prev, { date: normalizedDate, extras: [], ...partial }];
+      return [...prev, { date: normalizedDate, extras: [], ...cleanPartial }];
     });
   };
 
@@ -2051,32 +2155,37 @@ export default function App() {
         isSyncing={isDriveSyncing}
         lastSyncTime={lastSyncTime}
         nominasFolderUrl={driveFolders?.nominasWebViewLink}
-        onManualSync={handleManualSync}
+        isPullingFromDrive={isPullingFromDrive}
+        onPullFromDrive={handlePullFromDrive}
         onOpenLogin={() => setIsLoginModalOpen(true)}
         onLogout={handleLogout}
         hasUnsavedChanges={hasUnsavedChanges}
         isUpdatingDrive={isUpdatingDrive}
-        onActualizarDrive={() => void handleActualizarTodo({ recalculateValidatedIfNeeded: true })}
+        onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
       />
 
-      {/* Aviso global de cambios sin actualizar en Drive + confirmación de guardado */}
+      {/* Aviso global de cambios sin guardar en Drive + confirmación de guardado */}
       {hasUnsavedChanges && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-950">
           <div className="max-w-5xl mx-auto px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-semibold">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
-                Tienes cambios pendientes sin guardar en Google Drive. Pulsa <strong>Actualizar</strong> antes de salir para conservarlos.
+                Tienes cambios pendientes sin guardar en Google Drive. Pulsa <strong>Guardar en Drive</strong> para conservarlos tal como están.
               </span>
             </div>
             <button
               type="button"
-              onClick={() => void handleActualizarTodo({ recalculateValidatedIfNeeded: true })}
-              disabled={isUpdatingDrive}
+              onClick={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
+              disabled={isUpdatingDrive || isPullingFromDrive}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-60"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isUpdatingDrive ? 'animate-spin' : ''}`} />
-              <span>{isUpdatingDrive ? 'Actualizando...' : 'Actualizar ahora'}</span>
+              {isUpdatingDrive ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CloudUpload className="w-3.5 h-3.5" />
+              )}
+              <span>{isUpdatingDrive ? 'Guardando...' : 'Guardar en Drive ahora'}</span>
             </button>
           </div>
         </div>
@@ -2157,11 +2266,15 @@ export default function App() {
             }
             user={currentUser}
             isSyncing={isDriveSyncing}
+            isPullingFromDrive={isPullingFromDrive}
+            isUpdatingDrive={isUpdatingDrive}
+            hasUnsavedChanges={hasUnsavedChanges}
             onOpenProfileModal={() => setIsProfileModalOpen(true)}
             onOpenConvenioModal={() => setIsConvenioModalOpen(true)}
             onSelectTab={handleSelectTab}
             onOpenLogin={() => setIsLoginModalOpen(true)}
-            onManualSync={handleManualSync}
+            onPullFromDrive={handlePullFromDrive}
+            onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
           />
         )}
 
@@ -2181,7 +2294,9 @@ export default function App() {
             validatedMonths={validatedMonths}
             hasUnsavedChanges={hasUnsavedChanges}
             isUpdatingDrive={isUpdatingDrive}
-            onActualizarDrive={() => void handleActualizarTodo({ recalculateValidatedIfNeeded: true })}
+            isPullingFromDrive={isPullingFromDrive}
+            onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
+            onPullFromDrive={handlePullFromDrive}
             onSelectMonthForNomina={(y, m) => {
               setSelectedYear(y);
               setSelectedMonth(m);
@@ -2207,7 +2322,9 @@ export default function App() {
             convenio={convenio}
             hasUnsavedChanges={hasUnsavedChanges}
             isUpdatingDrive={isUpdatingDrive}
-            onActualizarDrive={() => void handleActualizarTodo({ recalculateValidatedIfNeeded: true })}
+            isPullingFromDrive={isPullingFromDrive}
+            onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
+            onPullFromDrive={handlePullFromDrive}
           />
         )}
 
@@ -2233,14 +2350,16 @@ export default function App() {
             isValidatingMonth={isValidatingMonth}
             isRecalculating={isRefreshingForNomina || isValidatingMonth || isUpdatingDrive}
             onRecalculate={() =>
-              void handleActualizarTodo({ recalculateValidatedIfNeeded: true })
+              void handleSaveToDrive({ recalculateValidatedIfNeeded: true })
             }
             onValidateMonth={() => handleValidateMonth(selectedYear, selectedMonth)}
             onUnvalidateMonth={() => handleUnvalidateMonth(selectedYear, selectedMonth)}
             onGoToNomina={() => handleSelectTab('nomina')}
             hasUnsavedChanges={hasUnsavedChanges}
             isUpdatingDrive={isUpdatingDrive}
-            onActualizarDrive={() => void handleActualizarTodo({ recalculateValidatedIfNeeded: true })}
+            isPullingFromDrive={isPullingFromDrive}
+            onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
+            onPullFromDrive={handlePullFromDrive}
           />
         )}
 
@@ -2270,8 +2389,10 @@ export default function App() {
             lastCalculatedAt={lastPayrollCalculatedAt}
             isRecalculating={isRefreshingForNomina || isValidatingMonth || isUpdatingDrive}
             onRecalculate={() =>
-              void handleActualizarTodo({ recalculateValidatedIfNeeded: true })
+              void handleSaveToDrive({ recalculateValidatedIfNeeded: true })
             }
+            isPullingFromDrive={isPullingFromDrive}
+            onPullFromDrive={handlePullFromDrive}
             hasUnsavedChanges={hasUnsavedChanges}
             validatedMonth={currentValidatedRecord}
             validatedMonths={validatedMonths}
@@ -2292,7 +2413,9 @@ export default function App() {
             yearRate={currentYearRate}
             hasUnsavedChanges={hasUnsavedChanges}
             isUpdatingDrive={isUpdatingDrive}
-            onActualizarDrive={() => void handleActualizarTodo({ recalculateValidatedIfNeeded: true })}
+            isPullingFromDrive={isPullingFromDrive}
+            onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
+            onPullFromDrive={handlePullFromDrive}
           />
         )}
       </main>
@@ -2351,31 +2474,49 @@ export default function App() {
         onClose={() => {
           setAuthRedirectError(null);
           pendingActualizarAfterLoginRef.current = false;
+          pendingPullAfterLoginRef.current = false;
           setIsLoginModalOpen(false);
         }}
         onLoginSuccess={(user, token) => {
           setAuthRedirectError(null);
           setCurrentUser(user);
           setAccessToken(token);
-          void syncWithDrive(token).then(() => {
-            if (pendingActualizarAfterLoginRef.current) {
-              pendingActualizarAfterLoginRef.current = false;
-              void handleActualizarTodo();
-            }
-          });
+          if (pendingActualizarAfterLoginRef.current) {
+            pendingActualizarAfterLoginRef.current = false;
+            void handleSaveToDrive({ recalculateValidatedIfNeeded: true });
+            return;
+          }
+          if (pendingPullAfterLoginRef.current) {
+            pendingPullAfterLoginRef.current = false;
+            void syncWithDrive(token, { isManual: true, forcePullRemote: true });
+            return;
+          }
+          void syncWithDrive(token);
         }}
         onNavigateLegal={navigateToPublicPage}
         allowDismiss={true}
         initialError={authRedirectError}
       />
 
+      {/* Confirmación para traer datos de Drive si hay cambios locales sin guardar */}
+      <ConfirmModal
+        isOpen={isPullConfirmOpen}
+        title="¿Traer datos guardados de Google Drive?"
+        message="Tienes cambios en la app que todavía no has guardado en Google Drive.\n\nSi traes los datos de Drive ahora, tus cambios locales sin guardar se reemplazarán por lo que hay guardado en Drive. Si prefieres conservar lo que tienes ahora, cancela y pulsa 'Guardar en Drive'."
+        confirmText="Sí, traer de Drive"
+        cancelText="Cancelar (conservar cambios)"
+        isDestructive={true}
+        onConfirm={() => void executePullFromDrive()}
+        onCancel={() => setIsPullConfirmOpen(false)}
+      />
+
       {/* Confirmación de cierre de sesión si existen cambios sin subir a Drive */}
       <ConfirmModal
         isOpen={isLogoutConfirmOpen}
-        title="Cambios sin actualizar en Drive"
-        message="Tienes cambios realizados que todavía no se han actualizado en Google Drive. Si desconectas la cuenta ahora, esos cambios quedarán solo en este navegador y no estarán disponibles la próxima vez en Drive.\n\n¿Deseas desconectar sin actualizar?"
-        confirmText="Desconectar sin actualizar"
-        cancelText="Volver y actualizar"
+        title="Cambios sin guardar en Drive"
+        message="Tienes cambios realizados que todavía no se han guardado en Google Drive. Si desconectas la cuenta ahora, esos cambios quedarán solo en este navegador y no estarán disponibles la próxima vez en Drive.\n\n¿Deseas desconectar sin guardar?"
+        confirmText="Desconectar sin guardar"
+        cancelText="Volver y guardar"
         isDestructive={true}
         onConfirm={() => void executeLogout()}
         onCancel={() => setIsLogoutConfirmOpen(false)}

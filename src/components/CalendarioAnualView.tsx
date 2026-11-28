@@ -15,6 +15,8 @@ import {
   ShieldAlert,
   ArrowRight,
   X,
+  CloudUpload,
+  CloudDownload,
 } from 'lucide-react';
 import {
   AnnualEditableParams,
@@ -56,7 +58,9 @@ interface CalendarioAnualViewProps {
   validatedMonths?: ValidatedMonthsMap;
   hasUnsavedChanges?: boolean;
   isUpdatingDrive?: boolean;
-  onActualizarDrive?: () => void;
+  isPullingFromDrive?: boolean;
+  onSaveToDrive?: () => void;
+  onPullFromDrive?: () => void;
   onSelectMonthForNomina?: (year: number, month: number) => void;
   onOpenConvenioModal?: () => void;
   onChangeYearAndOpenConvenio?: (year: number) => void;
@@ -75,7 +79,9 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
   validatedMonths,
   hasUnsavedChanges,
   isUpdatingDrive,
-  onActualizarDrive,
+  isPullingFromDrive,
+  onSaveToDrive,
+  onPullFromDrive,
   onSelectMonthForNomina,
   onOpenConvenioModal,
   onChangeYearAndOpenConvenio,
@@ -488,22 +494,43 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
               <span>Vacaciones a 0</span>
             </button>
 
-            {onActualizarDrive && (
+            {onPullFromDrive && (
               <button
                 type="button"
-                onClick={onActualizarDrive}
-                disabled={isUpdatingDrive}
-                title="Recalcular todos los meses y guardar en Google Drive"
+                onClick={onPullFromDrive}
+                disabled={isPullingFromDrive || isUpdatingDrive}
+                title="Traer los datos guardados en Google Drive a la app"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border shadow-xs transition bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200 cursor-pointer disabled:opacity-60"
+              >
+                {isPullingFromDrive ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudDownload className="w-3.5 h-3.5 text-blue-600" />
+                )}
+                <span>{isPullingFromDrive ? 'Trayendo...' : 'Traer de Drive'}</span>
+              </button>
+            )}
+
+            {onSaveToDrive && (
+              <button
+                type="button"
+                onClick={onSaveToDrive}
+                disabled={isUpdatingDrive || isPullingFromDrive}
+                title="Guardar en Google Drive todos los datos tal y como están ahora en la app"
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border shadow-xs transition ${
                   isUpdatingDrive
                     ? 'bg-amber-500 text-white border-amber-600 cursor-wait'
                     : hasUnsavedChanges
                     ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 ring-2 ring-amber-300/70 cursor-pointer'
-                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300 cursor-pointer'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer'
                 }`}
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isUpdatingDrive ? 'animate-spin' : ''}`} />
-                <span>{isUpdatingDrive ? 'Actualizando...' : hasUnsavedChanges ? 'Actualizar Drive' : 'Actualizar'}</span>
+                {isUpdatingDrive ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-3.5 h-3.5" />
+                )}
+                <span>{isUpdatingDrive ? 'Guardando...' : 'Guardar en Drive'}</span>
               </button>
             )}
 

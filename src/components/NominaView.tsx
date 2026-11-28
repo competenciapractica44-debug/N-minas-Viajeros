@@ -17,6 +17,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldAlert,
+  CloudUpload,
+  CloudDownload,
 } from 'lucide-react';
 import {
   PayrollBreakdown,
@@ -54,6 +56,8 @@ interface NominaViewProps {
   lastCalculatedAt?: Date;
   isRecalculating?: boolean;
   onRecalculate?: () => void;
+  isPullingFromDrive?: boolean;
+  onPullFromDrive?: () => void;
   hasUnsavedChanges?: boolean;
   validatedMonth?: ValidatedMonthRecord;
   validatedMonths?: ValidatedMonthsMap;
@@ -83,6 +87,8 @@ export const NominaView: React.FC<NominaViewProps> = ({
   lastCalculatedAt,
   isRecalculating,
   onRecalculate,
+  isPullingFromDrive = false,
+  onPullFromDrive,
   hasUnsavedChanges = false,
   validatedMonth,
   validatedMonths,
@@ -1019,36 +1025,52 @@ export const NominaView: React.FC<NominaViewProps> = ({
               </span>
             )}
           </div>
-          {onRecalculate && (
-            <button
-              type="button"
-              onClick={onRecalculate}
-              disabled={isRecalculating}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold border transition-all self-start sm:self-auto shrink-0 disabled:opacity-60 cursor-pointer ${
-                hasUnsavedChanges
-                  ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-400 shadow-md ring-2 ring-amber-300/60'
-                  : 'bg-white/10 hover:bg-white/20 text-white border-white/15'
-              }`}
-              title={
-                hasUnsavedChanges
-                  ? 'Guardar todos los cambios en Google Drive y recalcular nómina'
-                  : validatedMonth
-                  ? 'Recalcular suma de horas, actualizar el mes validado y guardar en Google Drive'
-                  : 'Recalcular nómina y guardar estado en Google Drive'
-              }
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRecalculating ? 'animate-spin' : ''}`} />
-              <span>
-                {isRecalculating
-                  ? 'Actualizando...'
-                  : hasUnsavedChanges
-                  ? 'Actualizar y guardar en Drive'
-                  : validatedMonth
-                  ? 'Actualizar mes'
-                  : 'Actualizar'}
-              </span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+            {onPullFromDrive && (
+              <button
+                type="button"
+                onClick={onPullFromDrive}
+                disabled={isPullingFromDrive || isRecalculating}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold border transition-all bg-blue-500/20 hover:bg-blue-500/30 text-sky-100 border-sky-300/30 disabled:opacity-60 cursor-pointer"
+                title="Traer los datos guardados en Google Drive a la app"
+              >
+                {isPullingFromDrive ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudDownload className="w-3.5 h-3.5" />
+                )}
+                <span>{isPullingFromDrive ? 'Trayendo...' : 'Traer de Drive'}</span>
+              </button>
+            )}
+            {onRecalculate && (
+              <button
+                type="button"
+                onClick={onRecalculate}
+                disabled={isRecalculating || isPullingFromDrive}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold border transition-all disabled:opacity-60 cursor-pointer ${
+                  hasUnsavedChanges
+                    ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-400 shadow-md ring-2 ring-amber-300/60'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500'
+                }`}
+                title={
+                  hasUnsavedChanges
+                    ? 'Guardar todos los cambios tal como están en Google Drive'
+                    : 'Guardar en Google Drive el estado actual tal como está en la app'
+                }
+              >
+                {isRecalculating ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isRecalculating
+                    ? 'Guardando...'
+                    : 'Guardar en Drive'}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
 
         {(payroll.carriedDeficitAppliedHours || (annualSummary && annualSummary.validatedMonthsCount > 0)) && (

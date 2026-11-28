@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { SlidersHorizontal, Plus, CheckCircle2, Edit2, Trash2, X, Info, RefreshCw, Check } from 'lucide-react';
+import { SlidersHorizontal, Plus, CheckCircle2, Edit2, Trash2, X, Info, RefreshCw, CloudUpload, CloudDownload } from 'lucide-react';
 import { ExtraConcept, ExtraUnit, ConvenioYearRate } from '../types';
 import { formatCurrency } from '../utils/exporter';
 import { DEFAULT_CONVENIO_ZARAGOZA, getOfficialConvenioExtraAmount } from '../data/convenioZaragoza';
@@ -13,7 +13,9 @@ interface ExtrasViewProps {
   yearRate?: ConvenioYearRate;
   hasUnsavedChanges?: boolean;
   isUpdatingDrive?: boolean;
-  onActualizarDrive?: () => void;
+  isPullingFromDrive?: boolean;
+  onSaveToDrive?: () => void;
+  onPullFromDrive?: () => void;
 }
 
 export const ExtrasView: React.FC<ExtrasViewProps> = ({
@@ -24,7 +26,9 @@ export const ExtrasView: React.FC<ExtrasViewProps> = ({
   yearRate,
   hasUnsavedChanges = false,
   isUpdatingDrive = false,
-  onActualizarDrive,
+  isPullingFromDrive = false,
+  onSaveToDrive,
+  onPullFromDrive,
 }) => {
   const effectiveYearRate = yearRate || DEFAULT_CONVENIO_ZARAGOZA.ratesByYear[2026];
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -126,28 +130,42 @@ export const ExtrasView: React.FC<ExtrasViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {onActualizarDrive && (
+          {onPullFromDrive && (
             <button
               type="button"
-              onClick={onActualizarDrive}
-              disabled={isUpdatingDrive}
-              title="Recalcular todos los meses y guardar en Google Drive"
+              onClick={onPullFromDrive}
+              disabled={isPullingFromDrive || isUpdatingDrive}
+              title="Traer los conceptos guardados desde Google Drive"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200 cursor-pointer disabled:opacity-60"
+            >
+              {isPullingFromDrive ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CloudDownload className="w-3.5 h-3.5 text-blue-600" />
+              )}
+              <span>{isPullingFromDrive ? 'Trayendo...' : 'Traer de Drive'}</span>
+            </button>
+          )}
+          {onSaveToDrive && (
+            <button
+              type="button"
+              onClick={onSaveToDrive}
+              disabled={isUpdatingDrive || isPullingFromDrive}
+              title="Guardar en Google Drive los extras tal como están ahora"
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
                 isUpdatingDrive
                   ? 'bg-amber-500 text-white border-amber-600 cursor-wait'
                   : hasUnsavedChanges
                   ? 'bg-amber-500 hover:bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-300/70 cursor-pointer'
-                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200 cursor-pointer'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700 cursor-pointer'
               }`}
             >
               {isUpdatingDrive ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              ) : hasUnsavedChanges ? (
-                <RefreshCw className="w-3.5 h-3.5" />
               ) : (
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                <CloudUpload className="w-3.5 h-3.5" />
               )}
-              <span>{isUpdatingDrive ? 'Actualizando...' : 'Actualizar'}</span>
+              <span>{isUpdatingDrive ? 'Guardando...' : 'Guardar en Drive'}</span>
             </button>
           )}
           <button
