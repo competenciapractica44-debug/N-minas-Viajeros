@@ -167,6 +167,22 @@ export function buildPDFDoc(
   if (payroll.anticipos > 0) {
     deduccionesRows.push(['Anticipos a cuenta', 'Compensación', formatCurrency(payroll.anticipos)]);
   }
+  const subRegItemsPdf = (payroll.payrollAdjustments || []).filter((a) => a.type === 'subtract');
+  if (subRegItemsPdf.length > 0) {
+    subRegItemsPdf.forEach((adj) => {
+      deduccionesRows.push([
+        `Regularización (−): ${adj.concept}${adj.sourceMonthLabel ? ` (${adj.sourceMonthLabel})` : ''}`,
+        'Descuento nómina ant.',
+        formatCurrency(adj.amount),
+      ]);
+    });
+  } else if ((payroll.regularizacionDescuento || 0) > 0) {
+    deduccionesRows.push([
+      'Regularización nóminas anteriores (−)',
+      'Descuento',
+      formatCurrency(payroll.regularizacionDescuento || 0),
+    ]);
+  }
 
   autoTable(doc, {
     startY: currentY,
@@ -711,6 +727,24 @@ export function exportToExcel(
   }
   if (payroll.anticipos > 0) {
     dedRowsData.push(['Anticipos a cuenta', 'Compensación', 'Nómina', payroll.anticipos]);
+  }
+  const subRegItemsExcel = (payroll.payrollAdjustments || []).filter((a) => a.type === 'subtract');
+  if (subRegItemsExcel.length > 0) {
+    subRegItemsExcel.forEach((adj) => {
+      dedRowsData.push([
+        `Regularización (−): ${adj.concept}`,
+        'Descuento nómina ant.',
+        adj.sourceMonthLabel || 'Nómina anterior',
+        adj.amount,
+      ]);
+    });
+  } else if ((payroll.regularizacionDescuento || 0) > 0) {
+    dedRowsData.push([
+      'Regularización nóminas anteriores (−)',
+      'Descuento',
+      'Nómina anterior',
+      payroll.regularizacionDescuento || 0,
+    ]);
   }
   const rDedFirst = rows1.length;
   dedRowsData.forEach(([name, pct, base, amt]) => {

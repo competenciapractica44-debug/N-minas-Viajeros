@@ -12,6 +12,7 @@ import {
   ValidatedMonthRecord,
   ValidatedMonthsMap,
   AnnualYearOverrideData,
+  PayrollAdjustmentItem,
 } from '../types';
 import {
   getEffectiveYearRate,
@@ -2610,6 +2611,41 @@ export function calculateMonthlyPayroll(
     (vacationDays * effectiveBaseDia).toFixed(2)
   );
 
+  // Regularizaciones de nóminas anteriores (+ sumar a cobrar en devengos / - restar a descontar en deducciones)
+  const rawPayrollAdjustments: PayrollAdjustmentItem[] = Array.isArray(
+    annualYearOverride?.payrollRegularizations?.[month - 1]
+  )
+    ? annualYearOverride!.payrollRegularizations![month - 1]
+        .filter(
+          (item) =>
+            item &&
+            Number.isFinite(Number(item.amount)) &&
+            Math.abs(Number(item.amount)) > 0 &&
+            typeof item.concept === 'string' &&
+            item.concept.trim().length > 0
+        )
+        .map((item) => ({
+          id: String(item.id || `reg-${Math.random().toString(36).slice(2, 9)}`),
+          concept: item.concept.trim(),
+          type: item.type === 'subtract' ? 'subtract' : 'add',
+          amount: roundCurrency(Math.abs(Number(item.amount))),
+          sourceMonthLabel: item.sourceMonthLabel?.trim() || undefined,
+          notes: item.notes?.trim() || undefined,
+        }))
+    : [];
+
+  const addAdjustments = rawPayrollAdjustments.filter((a) => a.type === 'add');
+  const subAdjustments = rawPayrollAdjustments.filter((a) => a.type === 'subtract');
+  const payrollAdjustmentsAddTotal = roundCurrency(
+    addAdjustments.reduce((sum, a) => sum + a.amount, 0)
+  );
+  const payrollAdjustmentsSubTotal = roundCurrency(
+    subAdjustments.reduce((sum, a) => sum + a.amount, 0)
+  );
+  const payrollAdjustmentsNet = roundCurrency(
+    payrollAdjustmentsAddTotal - payrollAdjustmentsSubTotal
+  );
+
   // Total Devengado (Bruto total)
   const totalDevengado = parseFloat(
     (
@@ -2627,7 +2663,8 @@ export function calculateMonthlyPayroll(
       prorrataPagasExtra +
       pagaExtraIntegraMes +
       plusVacaciones +
-      generalExtrasTotal
+      generalExtrasTotal +
+      payrollAdjustmentsAddTotal
     ).toFixed(2)
   );
 
@@ -2873,6 +2910,21 @@ export function calculateMonthlyPayroll(
   // Append general extras
   lines.push(...generalExtrasItems);
 
+  // Append positive regularizations from previous payrolls (+ a cobrar)
+  for (const adj of addAdjustments) {
+    lines.push({
+      id: `reg-add-${adj.id}`,
+      name: `Regularización (+): ${adj.concept}${adj.sourceMonthLabel ? ` (${adj.sourceMonthLabel})` : ''}`,
+      quantity: 1,
+      quantityLabel: '1,00',
+      unit: 'ajuste',
+      unitPrice: adj.amount,
+      amount: adj.amount,
+      category: 'extra',
+      isOfficial: false,
+    });
+  }
+
   // Seguridad Social Base de Cotización (Spanish Labor Law):
   const regularDevengadoCotizable = totalDevengado - pagaExtraIntegraMes - dietasExentas;
   const extraProrrataCotizacion = prorrateoMode === 'tres_pagas'
@@ -2912,9 +2964,10 @@ export function calculateMonthlyPayroll(
 
   const cuotaSindical = profile.unionFeeDeduction || 0;
   const anticipos = profile.advancePayment || 0;
+  const regularizacionDescuento = payrollAdjustmentsSubTotal;
 
   const totalDeducido = parseFloat(
-    (totalSeguridadSocial + retencionIrpfImporte + cuotaSindical + anticipos).toFixed(2)
+    (totalSeguridadSocial + retencionIrpfImporte + cuotaSindical + anticipos + regularizacionDescuento).toFixed(2)
   );
 
   const liquidoPercibir = parseFloat((totalDevengado - totalDeducido).toFixed(2));
@@ -3081,6 +3134,12 @@ export function calculateMonthlyPayroll(
     carriedDeficitAppliedHours,
     remainingYearRecalculatedHours,
     hasMidYearJornadaChange,
+
+    payrollAdjustments: rawPayrollAdjustments.length > 0 ? rawPayrollAdjustments : undefined,
+    payrollAdjustmentsAddTotal: payrollAdjustmentsAddTotal > 0 ? payrollAdjustmentsAddTotal : undefined,
+    payrollAdjustmentsSubTotal: payrollAdjustmentsSubTotal > 0 ? payrollAdjustmentsSubTotal : undefined,
+    payrollAdjustmentsNet: rawPayrollAdjustments.length > 0 ? payrollAdjustmentsNet : undefined,
+    regularizacionDescuento: regularizacionDescuento > 0 ? regularizacionDescuento : undefined,
 
     cuotaFijaMensualContrato,
     cuotaFijaEnteraAnual,
@@ -3376,7 +3435,8 @@ export function reconcileValidatedMonthRecordProrrata(
       totalSeguridadSocial +
       retencionIrpfImporte +
       (snap.cuotaSindical || 0) +
-      (snap.anticipos || 0)
+      (snap.anticipos || 0) +
+      (snap.regularizacionDescuento || 0)
     ).toFixed(2)
   );
   const liquidoPercibir = parseFloat((newTotalDevengado - totalDeducido).toFixed(2));
@@ -3742,7 +3802,9 @@ export function reconcileValidatedMonthsMap(
         }
         const validatedForTargetCalc: ValidatedMonthsMap = { ...reconciled };
         delete validatedForTargetCalc[mKey];
-        const yearOverrideForRecalc: AnnualYearOverrideData | undefined =
+        const frozenRegList =
+          rec.payrollRegularizationsSnapshot ?? rec.payrollSnapshot?.payrollAdjustments;
+        const baseOverrideForRecalc: AnnualYearOverrideData | undefined =
           yearOverride?.monthOverrides?.[mIdx - 1]?.jornadaPctManual !== undefined
             ? {
                 ...yearOverride,
@@ -3755,6 +3817,16 @@ export function reconcileValidatedMonthsMap(
                 },
               }
             : yearOverride;
+        const yearOverrideForRecalc: AnnualYearOverrideData | undefined =
+          frozenRegList && frozenRegList.length > 0
+            ? {
+                ...(baseOverrideForRecalc || {}),
+                payrollRegularizations: {
+                  ...(baseOverrideForRecalc?.payrollRegularizations || {}),
+                  [mIdx - 1]: frozenRegList,
+                },
+              }
+            : baseOverrideForRecalc;
         const freshPayroll = calculateMonthlyPayroll(
           Array.from(fullAsgMap.values()),
           freshShiftsMap,

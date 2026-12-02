@@ -90,6 +90,7 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
   const [cuotaDrafts, setCuotaDrafts] = useState<Record<number, string>>({});
   const [jornadaDrafts, setJornadaDrafts] = useState<Record<number, string>>({});
   const [yearTransitionTarget, setYearTransitionTarget] = useState<number | null>(null);
+  const justCommittedCuotaIdxRef = React.useRef<number | null>(null);
 
   const hasExplicitConvenioYear = Boolean(convenio?.ratesByYear?.[selectedYear]);
 
@@ -215,6 +216,34 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
     value: AnnualMonthEditableFields[K]
   ) => {
     handleMonthFieldsChange(monthIdx, { [field]: value });
+  };
+
+  const commitCuotaDraft = (
+    monthIdx: number,
+    rawValue: string,
+    monthName: string,
+    notifySaved = false
+  ) => {
+    const trimmed = rawValue.trim();
+    if (trimmed !== '') {
+      const normalized = trimmed.replace(',', '.');
+      const parsed = Number(normalized);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        const cleanVal = Math.min(400, Math.round(parsed * 100) / 100);
+        handleMonthFieldChange(monthIdx, 'cuotaFijaManual', cleanVal);
+        if (notifySaved) {
+          showToast(
+            `Cuota fija de ${monthName} fijada en ${formatHoras(cleanVal)}. Pulsa "Guardar en Drive" para sincronizarla.`
+          );
+        }
+      }
+    }
+    setCuotaDrafts((prev) => {
+      if (!(monthIdx in prev)) return prev;
+      const next = { ...prev };
+      delete next[monthIdx];
+      return next;
+    });
   };
 
   const handleResetToRutaNomina = () => {
@@ -1709,22 +1738,21 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
                     <td className="px-2.5 py-2 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1">
                         <input
-                          type="number"
-                          min={0}
-                          max={400}
-                          step={0.01}
+                          type="text"
+                          inputMode="decimal"
                           value={
                             cuotaDrafts[m.idx] !== undefined
                               ? cuotaDrafts[m.idx]
                               : String(Number(m.cuotaMes.toFixed(2)))
                           }
-                          title="Cuota fija mensual editable manualmente (debe cuadrar al final con Horas Teór. y respetar los límites anuales)"
+                          title="Cuota fija mensual editable manualmente (pulsa Enter para confirmar y grabar)"
                           onChange={(e) => {
                             const raw = e.target.value;
                             setCuotaDrafts((prev) => ({ ...prev, [m.idx]: raw }));
-                            if (raw.trim() === '') return;
-                            const parsed = parseFloat(raw.replace(',', '.'));
-                            if (Number.isFinite(parsed) && parsed >= 0) {
+                            const trimmed = raw.trim();
+                            if (trimmed === '' || trimmed.endsWith('.') || trimmed.endsWith(',')) return;
+                            const parsed = Number(trimmed.replace(',', '.'));
+                            if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 400) {
                               handleMonthFieldChange(
                                 m.idx,
                                 'cuotaFijaManual',
@@ -1732,13 +1760,43 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
                               );
                             }
                           }}
-                          onBlur={() => {
-                            setCuotaDrafts((prev) => {
-                              if (!(m.idx in prev)) return prev;
-                              const next = { ...prev };
-                              delete next[m.idx];
-                              return next;
-                            });
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const raw = cuotaDrafts[m.idx] ?? e.currentTarget.value;
+                              justCommittedCuotaIdxRef.current = m.idx;
+                              commitCuotaDraft(m.idx, raw, m.mes, true);
+                              e.currentTarget.blur();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              justCommittedCuotaIdxRef.current = m.idx;
+                              setCuotaDrafts((prev) => {
+                                if (!(m.idx in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[m.idx];
+                                return next;
+                              });
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          onBlur={(e) => {
+                            if (justCommittedCuotaIdxRef.current === m.idx) {
+                              justCommittedCuotaIdxRef.current = null;
+                              return;
+                            }
+                            if (m.idx in cuotaDrafts) {
+                              commitCuotaDraft(m.idx, cuotaDrafts[m.idx], m.mes, false);
+                            } else {
+                              const raw = e.currentTarget.value;
+                              const parsed = Number(raw.trim().replace(',', '.'));
+                              if (
+                                Number.isFinite(parsed) &&
+                                parsed >= 0 &&
+                                Math.abs(parsed - m.cuotaMes) > 0.004
+                              ) {
+                                commitCuotaDraft(m.idx, raw, m.mes, false);
+                              }
+                            }
                           }}
                           className={`w-20 text-right rounded border px-1.5 py-1 text-xs font-bold font-mono tabular-nums focus:outline-none ${
                             m.isCuotaManual

@@ -19,6 +19,10 @@ import {
   ShieldAlert,
   CloudUpload,
   CloudDownload,
+  PlusCircle,
+  MinusCircle,
+  Trash2,
+  Calculator,
 } from 'lucide-react';
 import {
   PayrollBreakdown,
@@ -66,6 +70,8 @@ interface NominaViewProps {
   onValidateMonth?: () => Promise<{ success: boolean; driveSaved: boolean; message: string }>;
   onUnvalidateMonth?: () => Promise<void> | void;
   onOpenConvenioModal?: () => void;
+  onOpenRegularizationModal?: () => void;
+  onRemoveAdjustment?: (adjustmentId: string) => void;
 }
 
 export const NominaView: React.FC<NominaViewProps> = ({
@@ -97,6 +103,8 @@ export const NominaView: React.FC<NominaViewProps> = ({
   onValidateMonth,
   onUnvalidateMonth,
   onOpenConvenioModal,
+  onOpenRegularizationModal,
+  onRemoveAdjustment,
 }) => {
   const [showExtrasDetails, setShowExtrasDetails] = useState(false);
   const [showUnvalidateConfirm, setShowUnvalidateConfirm] = useState(false);
@@ -567,6 +575,27 @@ export const NominaView: React.FC<NominaViewProps> = ({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
+          )}
+
+          {!validatedMonth && onOpenRegularizationModal && (
+            <button
+              type="button"
+              onClick={onOpenRegularizationModal}
+              title="Añadir o revisar conceptos para regularizar errores de nóminas anteriores (+ sumar / − restar)"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                (payroll.payrollAdjustments?.length || 0) > 0
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-700 shadow-2xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+              }`}
+            >
+              <Calculator className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Regularizar (+/−)
+                {(payroll.payrollAdjustments?.length || 0) > 0
+                  ? ` (${payroll.payrollAdjustments!.length})`
+                  : ''}
+              </span>
+            </button>
           )}
 
           {onOpenConvenioModal && (
@@ -1776,6 +1805,115 @@ export const NominaView: React.FC<NominaViewProps> = ({
         ) : null}
       </div>
 
+      {/* Regularizaciones de Nóminas Anteriores (+ / −) */}
+      {((payroll.payrollAdjustments && payroll.payrollAdjustments.length > 0) ||
+        (!validatedMonth && onOpenRegularizationModal)) && (
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                <Calculator className="w-4 h-4" />
+              </div>
+              <div>
+                <h4 className="text-xs font-bold text-slate-900 leading-tight">
+                  Regularizaciones de Nóminas Anteriores (+ Sumar / − Restar)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {payroll.payrollAdjustments && payroll.payrollAdjustments.length > 0
+                    ? `Ajustes aplicados en esta nómina de ${monthName} ${payroll.year} por errores de meses anteriores.`
+                    : `Sin conceptos de regularización añadidos en ${monthName} ${payroll.year}.`}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {payroll.payrollAdjustments && payroll.payrollAdjustments.length > 0 && (
+                <span
+                  className={`text-xs font-mono font-extrabold px-2.5 py-1 rounded-lg border ${
+                    (payroll.payrollAdjustmentsNet || 0) >= 0
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}
+                >
+                  Neto: {(payroll.payrollAdjustmentsNet || 0) >= 0 ? '+' : '−'}
+                  {formatCurrency(Math.abs(payroll.payrollAdjustmentsNet || 0))}
+                </span>
+              )}
+              {!validatedMonth && onOpenRegularizationModal && (
+                <button
+                  type="button"
+                  onClick={onOpenRegularizationModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>
+                    {payroll.payrollAdjustments && payroll.payrollAdjustments.length > 0
+                      ? 'Editar / Añadir'
+                      : 'Sumar o restar concepto'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {payroll.payrollAdjustments && payroll.payrollAdjustments.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {payroll.payrollAdjustments.map((adj) => {
+                const isSub = adj.type === 'subtract';
+                return (
+                  <div
+                    key={adj.id}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+                      isSub
+                        ? 'bg-rose-50/60 border-rose-200'
+                        : 'bg-emerald-50/60 border-emerald-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {isSub ? (
+                          <MinusCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        ) : (
+                          <PlusCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        )}
+                        <span className="font-bold text-slate-900 truncate">{adj.concept}</span>
+                        {adj.sourceMonthLabel && (
+                          <span className="text-[10px] font-semibold text-slate-600 bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                            {adj.sourceMonthLabel}
+                          </span>
+                        )}
+                      </div>
+                      {adj.notes && (
+                        <p className="text-[10px] text-slate-500 mt-0.5 truncate">{adj.notes}</p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`font-mono font-extrabold ${
+                          isSub ? 'text-rose-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {isSub ? '−' : '+'}
+                        {formatCurrency(adj.amount)}
+                      </span>
+                      {!validatedMonth && onRemoveAdjustment && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveAdjustment(adj.id)}
+                          title="Quitar este ajuste"
+                          className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-white transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Detailed Section: Devengos vs Deducciones */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* DEVENGOS (Percepciones Salariales en Bruto) */}
@@ -2310,6 +2448,34 @@ export const NominaView: React.FC<NominaViewProps> = ({
                 )}
               </div>
             )}
+
+            {payroll.payrollAdjustments &&
+              payroll.payrollAdjustments
+                .filter((adj) => adj.type === 'add')
+                .map((adj) => (
+                  <div
+                    key={`dev-reg-${adj.id}`}
+                    className="flex items-center justify-between pt-2 bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <PlusCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <p className="font-bold text-emerald-950">Regularización (+): {adj.concept}</p>
+                        {adj.sourceMonthLabel && (
+                          <span className="text-[9px] font-bold bg-white text-emerald-800 px-1.5 py-0.5 rounded border border-emerald-200">
+                            {adj.sourceMonthLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-emerald-700">
+                        {adj.notes || 'Concepto pendiente de nómina anterior sumado a devengos'}
+                      </p>
+                    </div>
+                    <span className="font-extrabold font-mono text-emerald-800">
+                      +{formatCurrency(adj.amount)}
+                    </span>
+                  </div>
+                ))}
           </div>
         </div>
 
@@ -2368,6 +2534,48 @@ export const NominaView: React.FC<NominaViewProps> = ({
                 <span className="font-bold font-mono text-slate-900">-{formatCurrency(payroll.cuotaSindical)}</span>
               </div>
             )}
+
+            {(() => {
+              const subRegs = (payroll.payrollAdjustments || []).filter((a) => a.type === 'subtract');
+              if (subRegs.length > 0) {
+                return subRegs.map((adj) => (
+                  <div
+                    key={`ded-reg-${adj.id}`}
+                    className="flex items-center justify-between pt-2 bg-rose-50/60 p-2 rounded-xl border border-rose-200/80"
+                  >
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <MinusCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        <p className="font-semibold text-rose-950">Regularización (−): {adj.concept}</p>
+                        {adj.sourceMonthLabel && (
+                          <span className="text-[9px] font-bold bg-white text-rose-800 px-1.5 py-0.5 rounded border border-rose-200">
+                            {adj.sourceMonthLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-rose-700">
+                        {adj.notes || 'Descuento por error en nómina anterior'}
+                      </p>
+                    </div>
+                    <span className="font-bold font-mono text-rose-800">-{formatCurrency(adj.amount)}</span>
+                  </div>
+                ));
+              }
+              if ((payroll.regularizacionDescuento || 0) > 0) {
+                return (
+                  <div className="flex items-center justify-between pt-2 bg-rose-50/60 p-2 rounded-xl border border-rose-200/80">
+                    <div>
+                      <p className="font-semibold text-rose-950">Regularización nóminas anteriores (−)</p>
+                      <p className="text-[10px] text-rose-700">Descuento aplicado en liquidación</p>
+                    </div>
+                    <span className="font-bold font-mono text-rose-800">
+                      -{formatCurrency(payroll.regularizacionDescuento || 0)}
+                    </span>
+                  </div>
+                );
+              }
+              return null;
+            })()}
           </div>
         </div>
       </div>

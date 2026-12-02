@@ -283,6 +283,13 @@ export interface PayrollBreakdown {
   remainingYearRecalculatedHours?: number;
   hasMidYearJornadaChange?: boolean;
 
+  // Regularizaciones de nóminas anteriores (+ sumar a cobrar / - restar a descontar)
+  payrollAdjustments?: PayrollAdjustmentItem[];
+  payrollAdjustmentsAddTotal?: number;
+  payrollAdjustmentsSubTotal?: number;
+  payrollAdjustmentsNet?: number;
+  regularizacionDescuento?: number;
+
   // Bolsa de horas (generación, descuento en vacaciones y saldo empleado/empresa)
   cuotaFijaMensualContrato?: number;
   cuotaFijaEnteraAnual?: number;
@@ -298,6 +305,17 @@ export interface PayrollBreakdown {
   deficitAnteriorPendiente?: number;
   deficitPendienteAlCierre?: number;
   diferenciaRealVsTeoricasMes?: number;
+}
+
+export type PayrollAdjustmentType = 'add' | 'subtract';
+
+export interface PayrollAdjustmentItem {
+  id: string;
+  concept: string;
+  type: PayrollAdjustmentType;
+  amount: number;
+  sourceMonthLabel?: string;
+  notes?: string;
 }
 
 export interface MonthlySalaryEvolution {
@@ -338,6 +356,7 @@ export interface ValidatedMonthRecord {
   filledDaysCount: number;
   daysInMonth: number;
   payrollSnapshot: PayrollBreakdown;
+  payrollRegularizationsSnapshot?: PayrollAdjustmentItem[];
   shiftsSnapshot?: ShiftDefinition[];
   assignmentsSnapshot?: DayAssignment[];
   yearRateSnapshot?: ConvenioYearRate;
@@ -381,9 +400,9 @@ export interface AnnualMonthEditableFields {
 export interface AnnualYearOverrideData {
   paramOverrides?: Partial<AnnualEditableParams>;
   monthOverrides?: Record<number, Partial<AnnualMonthEditableFields>>;
+  payrollRegularizations?: Record<number, PayrollAdjustmentItem[]>;
   updatedAt?: string;
 }
 
 export type AnnualCalendarState = Record<number, AnnualYearOverrideData>;
-
 

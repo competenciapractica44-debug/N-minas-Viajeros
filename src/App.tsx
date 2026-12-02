@@ -10,6 +10,7 @@ import { CalendarioAnualView } from './components/CalendarioAnualView';
 import { TurnoEditModal } from './components/TurnoEditModal';
 import { ConvenioModal } from './components/ConvenioModal';
 import { WorkerProfileModal } from './components/WorkerProfileModal';
+import { PayrollRegularizationModal } from './components/PayrollRegularizationModal';
 
 import {
   ShiftDefinition,
@@ -22,6 +23,7 @@ import {
   AnnualYearOverrideData,
   ValidatedMonthRecord,
   ValidatedMonthsMap,
+  PayrollAdjustmentItem,
 } from './types';
 import { ALL_INITIAL_SHIFTS, BAJA_SHIFT, DESCANSO_SHIFT, VACACIONES_SHIFT } from './data/defaultTurnos';
 import { DEFAULT_EXTRAS } from './data/defaultExtras';
@@ -582,6 +584,9 @@ export default function App() {
   const [isConvenioModalOpen, setIsConvenioModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isOnboardingProfile, setIsOnboardingProfile] = useState(false);
+  const [isRegularizationModalOpen, setIsRegularizationModalOpen] = useState(false);
+  const [regularizationTarget, setRegularizationTarget] = useState<{ year: number; month: number } | null>(null);
+  const reviewedRegularizationMonthsRef = React.useRef<Set<string>>(new Set());
 
   // Google Drive & Auth State
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(null);
@@ -1189,6 +1194,7 @@ export default function App() {
       setIsLoginModalOpen(true);
       return;
     }
+    reviewedRegularizationMonthsRef.current.clear();
     await syncWithDrive(token, { isManual: true, forcePullRemote: true });
   };
 
@@ -1351,12 +1357,31 @@ export default function App() {
     }
   };
 
+  const openNominaForMonth = (
+    targetYear: number,
+    targetMonth: number,
+    opts?: { forcePrompt?: boolean }
+  ) => {
+    setSelectedYear(targetYear);
+    setSelectedMonth(targetMonth);
+    setCurrentTab('nomina');
+    void recalculatePayrollFromCalendar(false);
+
+    const targetKey = `${targetYear}-${String(targetMonth).padStart(2, '0')}`;
+    const isValidated = Boolean(validatedMonths[targetKey]);
+    if (!isValidated && (opts?.forcePrompt || !reviewedRegularizationMonthsRef.current.has(targetKey))) {
+      setRegularizationTarget({ year: targetYear, month: targetMonth });
+      setIsRegularizationModalOpen(true);
+    }
+  };
+
   const handleSelectTab = (tab: string) => {
     const nextTab = tab as 'inicio' | 'turnos' | 'calendario' | 'nomina' | 'extras' | 'anual';
-    setCurrentTab(nextTab);
     if (nextTab === 'nomina') {
-      void recalculatePayrollFromCalendar(false);
+      openNominaForMonth(selectedYear, selectedMonth);
+      return;
     }
+    setCurrentTab(nextTab);
   };
 
   // Map of shifts for fast lookup
@@ -1486,13 +1511,98 @@ export default function App() {
     markDatasetsDirty('annualCalendarData');
     setAnnualCalendarData((prev) => {
       const copy = { ...prev };
-      if (!nextOverride || (!nextOverride.paramOverrides && !nextOverride.monthOverrides)) {
+      const existingRegs = prev[year]?.payrollRegularizations;
+      const mergedRegs = nextOverride?.payrollRegularizations ?? existingRegs;
+      const hasParams = Boolean(
+        nextOverride?.paramOverrides && Object.keys(nextOverride.paramOverrides).length > 0
+      );
+      const hasMonths = Boolean(
+        nextOverride?.monthOverrides && Object.keys(nextOverride.monthOverrides).length > 0
+      );
+      const hasRegs = Boolean(mergedRegs && Object.keys(mergedRegs).length > 0);
+      if (!hasParams && !hasMonths && !hasRegs) {
         delete copy[year];
       } else {
-        copy[year] = nextOverride;
+        copy[year] = {
+          ...(nextOverride || {}),
+          ...(hasRegs ? { payrollRegularizations: mergedRegs } : {}),
+        };
       }
       return copy;
     });
+  };
+
+  const handleSaveMonthRegularizations = (
+    year: number,
+    month: number,
+    items: PayrollAdjustmentItem[]
+  ) => {
+    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+    reviewedRegularizationMonthsRef.current.add(monthKey);
+    const cleaned = items.filter(
+      (item) =>
+        item &&
+        item.concept?.trim() &&
+        Number.isFinite(Number(item.amount)) &&
+        Math.abs(Number(item.amount)) > 0
+    );
+
+    const prevYearData = annualCalendarData[year];
+    const existingList = prevYearData?.payrollRegularizations?.[month - 1] || [];
+    const changed = JSON.stringify(existingList) !== JSON.stringify(cleaned);
+
+    if (changed) {
+      markDatasetsDirty('annualCalendarData');
+      setAnnualCalendarData((prev) => {
+        const curYear = prev[year] || {};
+        const nextRegs: Record<number, PayrollAdjustmentItem[]> = {
+          ...(curYear.payrollRegularizations || {}),
+        };
+        if (cleaned.length > 0) {
+          nextRegs[month - 1] = cleaned;
+        } else {
+          delete nextRegs[month - 1];
+        }
+        const hasRegs = Object.keys(nextRegs).length > 0;
+        const hasParams = Boolean(
+          curYear.paramOverrides && Object.keys(curYear.paramOverrides).length > 0
+        );
+        const hasMonths = Boolean(
+          curYear.monthOverrides && Object.keys(curYear.monthOverrides).length > 0
+        );
+        const copy = { ...prev };
+        if (!hasParams && !hasMonths && !hasRegs) {
+          delete copy[year];
+        } else {
+          copy[year] = {
+            ...curYear,
+            payrollRegularizations: hasRegs ? nextRegs : undefined,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+        return copy;
+      });
+    }
+
+    setPayrollCalcNonce((n) => n + 1);
+    setLastPayrollCalculatedAt(new Date());
+    setIsRegularizationModalOpen(false);
+    setRegularizationTarget(null);
+  };
+
+  const handleSkipRegularizationPrompt = (year: number, month: number) => {
+    const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+    reviewedRegularizationMonthsRef.current.add(monthKey);
+    setPayrollCalcNonce((n) => n + 1);
+    setLastPayrollCalculatedAt(new Date());
+    setIsRegularizationModalOpen(false);
+    setRegularizationTarget(null);
+  };
+
+  const handleRemoveMonthAdjustment = (year: number, month: number, adjustmentId: string) => {
+    const existingList = annualCalendarData[year]?.payrollRegularizations?.[month - 1] || [];
+    const nextList = existingList.filter((a) => a.id !== adjustmentId);
+    handleSaveMonthRegularizations(year, month, nextList);
   };
 
   useEffect(() => {
@@ -1636,6 +1746,7 @@ export default function App() {
     if (validatedMonths[ym]) {
       return;
     }
+    reviewedRegularizationMonthsRef.current.delete(ym);
     const clearingShift =
       'shiftCode' in partial &&
       !partial.shiftCode &&
@@ -1887,6 +1998,10 @@ export default function App() {
           filledDaysCount,
           daysInMonth,
           payrollSnapshot,
+          payrollRegularizationsSnapshot:
+            yOverride?.payrollRegularizations?.[monthToValidate - 1]?.length
+              ? JSON.parse(JSON.stringify(yOverride.payrollRegularizations[monthToValidate - 1]))
+              : undefined,
           shiftsSnapshot: frozenShiftsSnapshot,
           assignmentsSnapshot: frozenAssignmentsSnapshot,
           yearRateSnapshot: frozenYearRate,
@@ -1927,6 +2042,10 @@ export default function App() {
         filledDaysCount,
         daysInMonth,
         payrollSnapshot,
+        payrollRegularizationsSnapshot:
+          yOverride?.payrollRegularizations?.[monthToValidate - 1]?.length
+            ? JSON.parse(JSON.stringify(yOverride.payrollRegularizations[monthToValidate - 1]))
+            : undefined,
         shiftsSnapshot: frozenShiftsSnapshot,
         assignmentsSnapshot: frozenAssignmentsSnapshot,
         yearRateSnapshot: frozenYearRate,
@@ -2040,6 +2159,7 @@ export default function App() {
 
   const handleUnvalidateMonth = async (yearToUnlock: number, monthToUnlock: number) => {
     const mKey = `${yearToUnlock}-${String(monthToUnlock).padStart(2, '0')}`;
+    reviewedRegularizationMonthsRef.current.delete(mKey);
     const updatedMap: ValidatedMonthsMap = { ...validatedMonths };
     delete updatedMap[mKey];
     setValidatedMonths(updatedMap);
@@ -2297,11 +2417,7 @@ export default function App() {
             isPullingFromDrive={isPullingFromDrive}
             onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
             onPullFromDrive={handlePullFromDrive}
-            onSelectMonthForNomina={(y, m) => {
-              setSelectedYear(y);
-              setSelectedMonth(m);
-              setCurrentTab('nomina');
-            }}
+            onSelectMonthForNomina={(y, m) => openNominaForMonth(y, m)}
             onOpenConvenioModal={() => setIsConvenioModalOpen(true)}
             onChangeYearAndOpenConvenio={(yr) => {
               setSelectedYear(yr);
@@ -2373,10 +2489,7 @@ export default function App() {
             selectedYear={selectedYear}
             selectedMonth={selectedMonth}
             yearlyEvolution={yearlyEvolution}
-            onSelectMonth={(m, y) => {
-              if (y !== undefined) setSelectedYear(y);
-              setSelectedMonth(m);
-            }}
+            onSelectMonth={(m, y) => openNominaForMonth(y ?? selectedYear, m)}
             monthName={MONTH_NAMES[selectedMonth - 1]}
             onUpdateProfile={(partial) => {
               markDatasetsDirty('profile');
@@ -2401,6 +2514,13 @@ export default function App() {
             onValidateMonth={() => handleValidateMonth(selectedYear, selectedMonth)}
             onUnvalidateMonth={() => handleUnvalidateMonth(selectedYear, selectedMonth)}
             onOpenConvenioModal={() => setIsConvenioModalOpen(true)}
+            onOpenRegularizationModal={() => {
+              setRegularizationTarget({ year: selectedYear, month: selectedMonth });
+              setIsRegularizationModalOpen(true);
+            }}
+            onRemoveAdjustment={(adjId) =>
+              handleRemoveMonthAdjustment(selectedYear, selectedMonth, adjId)
+            }
           />
         )}
 
@@ -2536,6 +2656,33 @@ export default function App() {
         isSavingCurrent={isSavingCurrentNomina}
         saveSuccessMessage={saveSuccessMessage}
       />
+
+      {regularizationTarget && (
+        <PayrollRegularizationModal
+          isOpen={isRegularizationModalOpen}
+          year={regularizationTarget.year}
+          month={regularizationTarget.month}
+          monthName={MONTH_NAMES[regularizationTarget.month - 1]}
+          initialAdjustments={
+            annualCalendarData[regularizationTarget.year]?.payrollRegularizations?.[
+              regularizationTarget.month - 1
+            ] || []
+          }
+          onConfirmAndCalculate={(items) =>
+            handleSaveMonthRegularizations(
+              regularizationTarget.year,
+              regularizationTarget.month,
+              items
+            )
+          }
+          onSkipWithoutChanges={() =>
+            handleSkipRegularizationPrompt(
+              regularizationTarget.year,
+              regularizationTarget.month
+            )
+          }
+        />
+      )}
     </div>
   );
 }
