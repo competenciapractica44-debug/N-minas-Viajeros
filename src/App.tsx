@@ -60,6 +60,8 @@ import { DriveNominasModal } from './components/DriveNominasModal';
 import { PublicFooter, PublicLegalPage } from './components/PublicFooter';
 import { LegalPageView } from './components/LegalPageView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAUpdateBanner } from './components/PWAUpdateBanner';
+import { usePWAUpdate } from './hooks/usePWAUpdate';
 import { ConfirmModal } from './components/ConfirmModal';
 import { RefreshCw, AlertTriangle, CheckCircle2, CloudUpload } from 'lucide-react';
 
@@ -339,6 +341,7 @@ function writePendingSyncDirtyMap(map: DirtyDatasetsMap): void {
 }
 
 export default function App() {
+  const pwaUpdate = usePWAUpdate();
   const [publicPage, setPublicPage] = useState<PublicLegalPage | null>(() => getPublicPageFromUrl());
   const [currentTab, setCurrentTab] = useState<'inicio' | 'turnos' | 'calendario' | 'nomina' | 'extras' | 'anual'>('inicio');
   const [selectedYear, setSelectedYear] = useState(() => Math.max(2026, new Date().getFullYear()));
@@ -2284,6 +2287,17 @@ export default function App() {
         hasUnsavedChanges={hasUnsavedChanges}
         isUpdatingDrive={isUpdatingDrive}
         onSaveToDrive={() => void handleSaveToDrive({ recalculateValidatedIfNeeded: true })}
+        hasAppUpdate={pwaUpdate.needRefresh && pwaUpdate.dismissed}
+        isApplyingAppUpdate={pwaUpdate.isUpdating}
+        onApplyAppUpdate={() => void pwaUpdate.applyUpdate()}
+      />
+
+      <PWAUpdateBanner
+        visible={pwaUpdate.needRefresh && !pwaUpdate.dismissed}
+        isUpdating={pwaUpdate.isUpdating}
+        hasUnsavedChanges={hasUnsavedChanges}
+        onUpdateNow={() => void pwaUpdate.applyUpdate()}
+        onDismiss={pwaUpdate.dismissUpdate}
       />
 
       {/* Aviso global de cambios sin guardar en Drive + confirmación de guardado */}

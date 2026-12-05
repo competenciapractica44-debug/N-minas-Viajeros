@@ -30,6 +30,9 @@ interface HeaderProps {
   hasUnsavedChanges?: boolean;
   isUpdatingDrive?: boolean;
   onSaveToDrive?: () => void;
+  hasAppUpdate?: boolean;
+  isApplyingAppUpdate?: boolean;
+  onApplyAppUpdate?: () => void;
 }
 
 const MONTH_NAMES = [
@@ -62,6 +65,9 @@ export const Header: React.FC<HeaderProps> = ({
   hasUnsavedChanges = false,
   isUpdatingDrive = false,
   onSaveToDrive,
+  hasAppUpdate = false,
+  isApplyingAppUpdate = false,
+  onApplyAppUpdate,
 }) => {
   const hasExplicitConvenioYear = Boolean(convenio?.ratesByYear?.[selectedYear]);
 
@@ -212,6 +218,20 @@ export const Header: React.FC<HeaderProps> = ({
               {hasUnsavedChanges && !isUpdatingDrive && (
                 <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
               )}
+            </button>
+          )}
+
+          {hasAppUpdate && onApplyAppUpdate && (
+            <button
+              type="button"
+              onClick={onApplyAppUpdate}
+              disabled={isApplyingAppUpdate}
+              title="Hay una nueva versión disponible. Pulsa para actualizar ahora."
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 border border-emerald-500 rounded-lg shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isApplyingAppUpdate ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{isApplyingAppUpdate ? 'Actualizando...' : 'Nueva versión'}</span>
+              <span className="sm:hidden">Actualizar</span>
             </button>
           )}
 
