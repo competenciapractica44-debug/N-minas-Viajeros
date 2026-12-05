@@ -757,12 +757,12 @@ export function calculateAnnualLiquidation(
 
       const snapTargetMatches = Boolean(
         m.vRec?.payrollSnapshot &&
-          Math.abs((m.vRec.payrollSnapshot.convenioMonthlyHoursTarget || 0) - horasTeoricasActivas) <= 0.05 &&
-          Math.abs((m.vRec.payrollSnapshot.ordinaryConvenioHours || 0) - horasRealizadas) <= 0.05 &&
-          Math.abs((m.vRec.payrollSnapshot.cuotaFijaMensualContrato ?? -1) - cuotaMes) <= 0.05 &&
-          Math.abs((m.vRec.payrollSnapshot.bolsaSaldoAnterior ?? 0) - bolsaCompensacionAcumulada) <= 0.05 &&
-          Math.abs((m.vRec.payrollSnapshot.bolsaLiquidadaVacacionesMes ?? 0) - bolsaCalc.bolsaLiquidadaVacacionesMes) <= 0.05 &&
-          Math.abs((m.vRec.payrollSnapshot.horasExcesoMensual ?? 0) - bolsaCalc.monthlyExcessOverTheoretical) <= 0.05
+          Math.abs((m.vRec.payrollSnapshot.convenioMonthlyHoursTarget || 0) - horasTeoricasActivas) <= 0.009 &&
+          Math.abs((m.vRec.payrollSnapshot.ordinaryConvenioHours || 0) - horasRealizadas) <= 0.009 &&
+          Math.abs((m.vRec.payrollSnapshot.cuotaFijaMensualContrato ?? -1) - cuotaMes) <= 0.009 &&
+          Math.abs((m.vRec.payrollSnapshot.bolsaSaldoAnterior ?? 0) - bolsaCompensacionAcumulada) <= 0.009 &&
+          Math.abs((m.vRec.payrollSnapshot.bolsaLiquidadaVacacionesMes ?? 0) - bolsaCalc.bolsaLiquidadaVacacionesMes) <= 0.009 &&
+          Math.abs((m.vRec.payrollSnapshot.horasExcesoMensual ?? 0) - bolsaCalc.monthlyExcessOverTheoretical) <= 0.009
       );
 
       if (

@@ -1530,6 +1530,8 @@ export default function App() {
       }
       return copy;
     });
+    setPayrollCalcNonce((n) => n + 1);
+    setLastPayrollCalculatedAt(new Date());
   };
 
   const handleSaveMonthRegularizations = (

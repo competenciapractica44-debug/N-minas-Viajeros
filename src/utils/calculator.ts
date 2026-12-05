@@ -492,21 +492,25 @@ export function computeAnnualHoursSchedule(
         const vacBolsaSpend = Math.max(0, m.cuotaFijaEntera * m.vacFrac - (trimVacByMonth.get(m.month) ?? 0));
         const sickCredit = m.cuotaFijaEntera * m.sickFrac;
         const autoCuotaForBolsa = Math.max(0, m.cuotaFijaEntera - trimAct - (trimVacByMonth.get(m.month) ?? 0));
-        const cuotaForBolsa = m.cuotaManual !== undefined ? m.cuotaManual : autoCuotaForBolsa;
+        const isManualCuota = m.cuotaManual !== undefined && Number.isFinite(m.cuotaManual);
+        const cuotaForBolsa = isManualCuota ? Math.max(0, m.cuotaManual!) : autoCuotaForBolsa;
 
         const monthActiveWeight = m.activeFrac * m.partTimeFactor;
-        const bolsaAporte =
+        const autoBolsaAporte =
           totalWeightedActiveUpToLast > 0
             ? adjustedTotalVacCost * (monthActiveWeight / totalWeightedActiveUpToLast)
             : 0;
-        const horasTeoricas =
+        const autoHorasTeoricas =
           totalWeightedActiveUpToLast > 0
-            ? baseActiveQuota + bolsaAporte
+            ? baseActiveQuota + autoBolsaAporte
             : Math.min(totalActiveWorkTargetUpToLast, baseActiveQuota);
-        const bolsaNetTheoretical =
-          m.cuotaManual !== undefined
-            ? horasTeoricas + sickCredit - cuotaForBolsa
-            : bolsaAporte - vacBolsaSpend;
+        const horasTeoricas = isManualCuota
+          ? Math.max(0, cuotaForBolsa - sickCredit)
+          : autoHorasTeoricas;
+        const bolsaAporte = isManualCuota ? 0 : autoBolsaAporte;
+        const bolsaNetTheoretical = isManualCuota
+          ? horasTeoricas + sickCredit - cuotaForBolsa
+          : bolsaAporte - vacBolsaSpend;
         runningBolsaTheoretical += bolsaNetTheoretical;
         const cleanBolsaAcum = Math.abs(runningBolsaTheoretical) < 1e-9 ? 0 : runningBolsaTheoretical;
 
@@ -536,12 +540,14 @@ export function computeAnnualHoursSchedule(
         const sickCredit = baseWeight > 0 ? postQuota * (m.sickFrac / baseWeight) : 0;
         const bolsaAporte = 0;
         const vacBolsaSpend = 0;
-        const horasTeoricas = baseActiveQuota;
-        const cuotaForBolsa = m.cuotaManual !== undefined ? m.cuotaManual : postQuota;
-        const bolsaNetTheoretical =
-          m.cuotaManual !== undefined
-            ? horasTeoricas + sickCredit - cuotaForBolsa
-            : 0;
+        const isManualCuota = m.cuotaManual !== undefined && Number.isFinite(m.cuotaManual);
+        const cuotaForBolsa = isManualCuota ? Math.max(0, m.cuotaManual!) : postQuota;
+        const horasTeoricas = isManualCuota
+          ? Math.max(0, cuotaForBolsa - sickCredit)
+          : baseActiveQuota;
+        const bolsaNetTheoretical = isManualCuota
+          ? horasTeoricas + sickCredit - cuotaForBolsa
+          : 0;
         runningBolsaTheoretical += bolsaNetTheoretical;
         const cleanBolsaAcum = Math.abs(runningBolsaTheoretical) < 1e-9 ? 0 : runningBolsaTheoretical;
 
@@ -575,12 +581,18 @@ export function computeAnnualHoursSchedule(
     for (const m of pre) {
       const mAnnualTarget = convenioAnnualHoursBase * m.partTimeFactor;
       const dailyTargetRate = mAnnualTarget / activeDaysInYearForRates;
-      const horasTeoricas = dailyTargetRate * m.activeDays;
+      const autoHorasTeoricas = dailyTargetRate * m.activeDays;
       const baseActiveQuota = m.cuotaFijaEntera * m.activeFrac;
       const vacBolsaSpend = m.cuotaFijaEntera * m.vacFrac;
       const sickCredit = dailyTargetRate * m.sickEff;
-      const cuotaForBolsa = m.cuotaManual !== undefined ? m.cuotaManual : m.cuotaFijaEntera;
-      const bolsaAporte = Math.max(0, horasTeoricas + sickCredit - (baseActiveQuota + m.cuotaFijaEntera * m.sickFrac));
+      const isManualCuota = m.cuotaManual !== undefined && Number.isFinite(m.cuotaManual);
+      const cuotaForBolsa = isManualCuota ? Math.max(0, m.cuotaManual!) : m.cuotaFijaEntera;
+      const horasTeoricas = isManualCuota
+        ? Math.max(0, cuotaForBolsa - sickCredit)
+        : autoHorasTeoricas;
+      const bolsaAporte = isManualCuota
+        ? 0
+        : Math.max(0, horasTeoricas + sickCredit - (baseActiveQuota + m.cuotaFijaEntera * m.sickFrac));
       const bolsaNetTheoretical = horasTeoricas + sickCredit - cuotaForBolsa;
       runningBolsaTheoretical += bolsaNetTheoretical;
 
@@ -676,6 +688,30 @@ export function computeMonthlyBolsaAndExcess(
 
   const carriedDeficitOwed = Math.max(0, r2(-prevDeficit));
 
+  // Únicamente al finalizar todas las vacaciones reglamentarias: liquidar la bolsa a favor restante a 0,00 h
+  const netPoolAfterQuota = r2(prevBolsa + ordinaryHours + sickCredit - cuotaForBolsa);
+  if (hasVac && isFinalVacationMonth && prevBolsa > 0.004 && netPoolAfterQuota > 0.004) {
+    const posRawDiff = Math.max(0, rawMonthlyDiff);
+    const carriedDeficitAppliedHours = r2(Math.min(posRawDiff, carriedDeficitOwed));
+    const monthlyExcessOverTheoretical = netPoolAfterQuota;
+    const netAfterDeficit = Math.max(0, r2(posRawDiff - carriedDeficitAppliedHours));
+    const bolsaLiquidadaVacacionesMes = r2(
+      Math.max(0, monthlyExcessOverTheoretical - netAfterDeficit)
+    );
+    const bolsaHorasMes = r2(ordinaryHours - monthlyExcessOverTheoretical + sickCredit - cuotaForBolsa);
+    const bolsaHorasAcumulada = r2(prevBolsa + bolsaHorasMes);
+    return {
+      rawMonthlyDiff,
+      carriedDeficitAppliedHours,
+      monthlyExcessOverTheoretical,
+      bolsaLiquidadaVacacionesMes,
+      deficitPendienteAlCierre: rawMonthlyDiff < 0 ? r2(prevDeficit) : 0,
+      bolsaHorasMes,
+      bolsaHorasAcumulada,
+      umbralComplementariasMes: theoreticalActiveTarget,
+    };
+  }
+
   if (rawMonthlyDiff < 0) {
     const bolsaHorasMes = r2(ordinaryHours + sickCredit - cuotaForBolsa);
     const bolsaHorasAcumulada = r2(prevBolsa + bolsaHorasMes);
@@ -688,29 +724,6 @@ export function computeMonthlyBolsaAndExcess(
       bolsaHorasMes,
       bolsaHorasAcumulada,
       umbralComplementariasMes,
-    };
-  }
-
-  // Únicamente al finalizar todas las vacaciones reglamentarias: liquidar la bolsa a favor restante a 0,00 h
-  const netPoolAfterQuota = r2(prevBolsa + ordinaryHours + sickCredit - cuotaForBolsa);
-  if (hasVac && isFinalVacationMonth && prevBolsa > 0.004 && netPoolAfterQuota > 0.004) {
-    const monthlyExcessOverTheoretical = netPoolAfterQuota;
-    const carriedDeficitAppliedHours = r2(Math.min(rawMonthlyDiff, carriedDeficitOwed));
-    const netAfterDeficit = Math.max(0, r2(rawMonthlyDiff - carriedDeficitAppliedHours));
-    const bolsaLiquidadaVacacionesMes = r2(
-      Math.max(0, monthlyExcessOverTheoretical - netAfterDeficit)
-    );
-    const bolsaHorasMes = r2(ordinaryHours - monthlyExcessOverTheoretical + sickCredit - cuotaForBolsa);
-    const bolsaHorasAcumulada = r2(prevBolsa + bolsaHorasMes);
-    return {
-      rawMonthlyDiff,
-      carriedDeficitAppliedHours,
-      monthlyExcessOverTheoretical,
-      bolsaLiquidadaVacacionesMes,
-      deficitPendienteAlCierre: 0,
-      bolsaHorasMes,
-      bolsaHorasAcumulada,
-      umbralComplementariasMes: theoreticalActiveTarget,
     };
   }
 
@@ -2417,7 +2430,8 @@ export function calculateMonthlyPayroll(
       !vRec.payrollSnapshot ||
       isPrevManualHours ||
       Math.abs(mOrd - (vRec.payrollSnapshot.ordinaryConvenioHours || 0)) > 0.009 ||
-      Math.abs((vRec.payrollSnapshot.convenioMonthlyHoursTarget || 0) - mTarget) > 0.05 ||
+      Math.abs((vRec.payrollSnapshot.convenioMonthlyHoursTarget || 0) - mTarget) > 0.009 ||
+      Math.abs((vRec.payrollSnapshot.cuotaFijaMensualContrato ?? -1) - mCuotaFija) > 0.009 ||
       Math.abs((vRec.payrollSnapshot.bolsaSaldoAnterior ?? 0) - runningBolsa) > 0.009 ||
       Math.abs((vRec.payrollSnapshot.horasExcesoMensual ?? 0) - mBolsaCalc.monthlyExcessOverTheoretical) > 0.009;
 

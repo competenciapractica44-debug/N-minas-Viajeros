@@ -233,7 +233,7 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
         handleMonthFieldChange(monthIdx, 'cuotaFijaManual', cleanVal);
         if (notifySaved) {
           showToast(
-            `Cuota fija de ${monthName} fijada en ${formatHoras(cleanVal)}. Pulsa "Guardar en Drive" para sincronizarla.`
+            `Cuota fija y teóricas de ${monthName} fijadas en ${formatHoras(cleanVal)}. Nómina del mes recalculada.`
           );
         }
       }
@@ -1522,7 +1522,18 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
                   <tr key={m.idx} className={rowClass}>
                     <td className="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">
                       <div className="flex flex-col gap-0.5">
-                        <span>{m.mes}</span>
+                        {onSelectMonthForNomina ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectMonthForNomina(selectedYear, m.idx + 1)}
+                            title={`Abrir nómina de ${m.mes} ${selectedYear}`}
+                            className="text-left hover:text-blue-700 hover:underline transition-colors cursor-pointer self-start"
+                          >
+                            {m.mes}
+                          </button>
+                        ) : (
+                          <span>{m.mes}</span>
+                        )}
                         {m.isValidated ? (
                           <button
                             type="button"
@@ -1727,8 +1738,24 @@ export const CalendarioAnualView: React.FC<CalendarioAnualViewProps> = ({
                     <td className="px-2 py-2.5 text-center font-bold text-slate-800 whitespace-nowrap">
                       {m.diasActivos}
                     </td>
-                    <td className="px-3 py-2.5 text-right text-slate-800 whitespace-nowrap">
+                    <td
+                      className={`px-3 py-2.5 text-right whitespace-nowrap ${
+                        m.isCuotaManual
+                          ? 'text-amber-950 bg-amber-50/40 font-bold'
+                          : 'text-slate-800'
+                      }`}
+                      title={
+                        m.isCuotaManual
+                          ? 'Horas teóricas ajustadas automáticamente al modificar la cuota fija manual'
+                          : undefined
+                      }
+                    >
                       <div>{formatHoras(m.horasTeoricasActivas)}</div>
+                      {m.isCuotaManual && (
+                        <div className="text-[10px] font-semibold text-amber-700">
+                          {m.horasJustificadasIT > 0.004 ? 'Cuota − IT' : '= Cuota manual'}
+                        </div>
+                      )}
                       {m.bajaLab > 0 && (
                         <div className="text-[10px] font-semibold text-rose-700">
                           +IT {formatHoras(m.horasJustificadasIT)}
